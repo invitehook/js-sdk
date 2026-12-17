@@ -90,6 +90,9 @@ async function* paginate<T, P extends { cursor?: number }>(
 
 const id = (value: string): string => encodeURIComponent(value);
 
+/** The API's own normalization: matched "after the same normalization join applies". */
+const normalizeEmail = (email: string): string => email.trim().toLowerCase();
+
 /** Shared by the resource classes: one transport, one place that sends. */
 class Base {
   /** @internal */
@@ -124,9 +127,8 @@ export class Entries extends Base {
 
   /** The entry for this address (matched as join normalizes it), or null when there is none. */
   async findByEmail(email: string, options?: RequestOptions): Promise<Entry | null> {
-    const page = await this.list({ email, limit: 1 }, options);
-    const first = page.items[0];
-    return first ? this.get(first.id, options) : null;
+    const summary = await this.lookup(email, options);
+    return summary ? this.get(summary.id, options) : null;
   }
 
   /**
@@ -165,6 +167,10 @@ export class Entries extends Base {
     let buffered = "";
     try {
       for (;;) {
+        if (options?.signal?.aborted) {
+          await reader.cancel().catch(() => {});
+          throw options.signal.reason ?? new DOMException("Aborted", "AbortError");
+        }
         const { done, value } = await reader.read();
         if (done) break;
         buffered += decoder.decode(value, { stream: true });
@@ -180,13 +186,26 @@ export class Entries extends Base {
   }
 
   private async resolve(entry: EntryRef, options?: RequestOptions): Promise<string> {
-    if (typeof entry === "string") return entry;
-    const page = await this.list({ email: entry.email, limit: 1 }, options);
-    const first = page.items[0];
-    if (!first) {
-      throw new InvitehookError("not_found", `No entry for ${entry.email}.`, { status: 404 });
+    if (typeof entry === "string") {
+      if (entry.trim() === "") throw new InvitehookError("invalid_request", "An entry id is required.");
+      return entry;
     }
-    return first.id;
+    const found = await this.lookup(entry?.email, options);
+    if (!found) throw new InvitehookError("not_found", `No entry for ${entry.email}.`, { status: 404 });
+    return found.id;
+  }
+
+  /**
+   * The entry with exactly this address, or null. Refuses an empty address before any request,
+   * and checks the match itself, so a filter the API ignored can never pick someone else's entry
+   * for an accept, reject or delete.
+   */
+  private async lookup(email: unknown, options?: RequestOptions): Promise<EntrySummary | null> {
+    const wanted = typeof email === "string" ? normalizeEmail(email) : "";
+    if (!wanted) throw new InvitehookError("invalid_request", "An email address is required.");
+    const page = await this.list({ email: wanted, limit: 1 }, options);
+    const first = page.items[0];
+    return first && normalizeEmail(first.email) === wanted ? first : null;
   }
 }
 
@@ -325,6 +344,18 @@ export class Webhooks extends Base {
   }
 }
 
+function checkSecretKey(key: string): void {
+  if (key.startsWith("pk_")) {
+    throw new InvitehookError(
+      "invalid_key",
+      "That's the publishable key (pk_…). The server client needs the secret key (sk_…); the publishable key belongs in createInvitehook() on your site.",
+    );
+  }
+  if (!key.startsWith("sk_")) {
+    throw new InvitehookError("invalid_key", "That doesn't look like an invitehook secret key: it should start with sk_.");
+  }
+}
+
 /**
  * The server client. Holds your secret key: use it only in server code.
  *
@@ -352,24 +383,26 @@ export class Invitehook {
         "invitehook/server holds your secret key and must not run in a browser. Use createInvitehook from \"invitehook\" with your publishable key there.",
       );
     }
-    const key = opts.secretKey ?? readEnv("INVITEHOOK_SECRET_KEY");
-    if (!key) {
-      throw new InvitehookError(
-        "invalid_key",
-        "Missing secret key. Set INVITEHOOK_SECRET_KEY, or pass new Invitehook({ secretKey: \"sk_…\" }) (on Cloudflare Workers, from env).",
-      );
-    }
-    if (key.startsWith("pk_")) {
-      throw new InvitehookError(
-        "invalid_key",
-        "That's the publishable key (pk_…). The server client needs the secret key (sk_…); the publishable key belongs in createInvitehook() on your site.",
-      );
-    }
-    if (!key.startsWith("sk_")) {
-      throw new InvitehookError("invalid_key", "That doesn't look like an invitehook secret key: it should start with sk_.");
-    }
+    // A wrong key is a bug: refuse it now. A missing one may only mean the env isn't loaded yet
+    // (next build, a Docker build without secrets): refuse it on the first call instead.
+    if (opts.secretKey) checkSecretKey(opts.secretKey);
+    let key: string | undefined = opts.secretKey || undefined;
+    const resolveKey = (): string => {
+      if (key) return key;
+      const fromEnv = readEnv("INVITEHOOK_SECRET_KEY");
+      if (!fromEnv) {
+        throw new InvitehookError(
+          "invalid_key",
+          "Missing secret key. Set INVITEHOOK_SECRET_KEY, or pass new Invitehook({ secretKey: \"sk_…\" }) (on Cloudflare Workers, from env).",
+        );
+      }
+      checkSecretKey(fromEnv);
+      return (key = fromEnv);
+    };
     this.#cfg = {
-      key,
+      get key(): string {
+        return resolveKey();
+      },
       baseUrl: normalizeBaseUrl(opts.baseUrl),
       fetch: resolveFetch(opts.fetch),
       timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,

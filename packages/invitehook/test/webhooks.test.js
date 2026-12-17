@@ -51,7 +51,10 @@ test("isAuthentic and the env secret", async () => {
   } finally {
     delete process.env.INVITEHOOK_WEBHOOK_SECRET;
   }
-  assert.throws(() => webhookHandler({}), (e) => e.code === "invalid_key");
+  // No secret: building the handler is fine (import time); a delivery answers 500 so it retries.
+  const handle = webhookHandler({ on: {} });
+  const res = await handle(delivery());
+  assert.equal(res.status, 500);
 });
 
 test("webhookHandler dispatches by type and answers 200", async () => {

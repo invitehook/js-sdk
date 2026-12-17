@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runConfirm, runJoin } from "../dist/react/flows.js";
-import { InvitehookError } from "../dist/index.js";
+import { InvitehookError, runConfirm, runJoin } from "../dist/index.js";
 
 const client = (impl) => ({ refCode: null, join: impl, confirm: impl, getEntry: impl });
 

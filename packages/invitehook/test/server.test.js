@@ -28,7 +28,15 @@ test("constructor: env key, string shorthand, pk_ refused, browser refused", asy
   } finally {
     delete process.env.INVITEHOOK_SECRET_KEY;
   }
-  assert.throws(() => new Invitehook(), (e) => e.code === "invalid_key" && /INVITEHOOK_SECRET_KEY/.test(e.message));
+  // Missing: fine to construct (build time), refused on the first call.
+  const lazy = new Invitehook({ fetch: mockFetch({ body: {} }) });
+  await assert.rejects(lazy.access("a@b.co"), (e) => e.code === "invalid_key" && /INVITEHOOK_SECRET_KEY/.test(e.message));
+  process.env.INVITEHOOK_SECRET_KEY = "pk_wrong";
+  try {
+    await assert.rejects(lazy.access("a@b.co"), (e) => /publishable key/.test(e.message));
+  } finally {
+    delete process.env.INVITEHOOK_SECRET_KEY;
+  }
   assert.throws(() => new Invitehook("pk_live"), (e) => /publishable key/.test(e.message));
   new Invitehook("sk_ok");
   await asBrowser(() => {
@@ -172,4 +180,53 @@ test("server join and confirm use the secret key on the public plane", async () 
   await ih.confirm("tok");
   assert.deepEqual(fetch.calls[0].body, { email: "a@b.co", data: { from: "import" } });
   assert.equal(fetch.calls[1].url.pathname, "/v1/public/waitlist/confirm");
+});
+
+test("accept/reject/delete/findByEmail refuse an empty address before any request", async () => {
+  const fetch = mockFetch({ body: { items: [entry("victim")], next_cursor: null } });
+  const ih = new Invitehook({ secretKey: sk, fetch });
+  for (const call of [
+    () => ih.entries.accept({ email: "" }),
+    () => ih.entries.reject({ email: "  " }),
+    () => ih.entries.delete({ email: undefined }),
+    () => ih.entries.findByEmail(""),
+    () => ih.entries.accept(""),
+  ]) {
+    await assert.rejects(call(), (e) => e.code === "invalid_request");
+  }
+  assert.equal(fetch.calls.length, 0);
+});
+
+test("an email lookup never acts on an entry with a different address", async () => {
+  // As if the API had ignored the filter and answered with the first entry of the list.
+  const fetch = mockFetch({ body: { items: [entry("someone-else")], next_cursor: null } });
+  const ih = new Invitehook({ secretKey: sk, fetch });
+  await assert.rejects(ih.entries.delete({ email: "ada@x.io" }), (e) => e.code === "not_found");
+  assert.equal(await ih.entries.findByEmail("ada@x.io"), null);
+  assert.ok(fetch.calls.every((c) => c.method === "GET"));
+  // The match is case- and space-insensitive, as the API normalizes.
+  const ok = mockFetch({ body: { items: [entry("ada")], next_cursor: null } }, { body: entry("ada", { status: "ACCEPTED" }) });
+  await new Invitehook({ secretKey: sk, fetch: ok }).entries.accept({ email: "  ADA@x.io " });
+  assert.equal(ok.calls[0].url.searchParams.get("email"), "ada@x.io");
+  assert.equal(ok.calls[1].url.pathname, "/v1/entries/ada/accept");
+});
+
+test("entries.export stops mid-stream when the signal aborts", async () => {
+  let pulls = 0;
+  const fetch = mockFetch(() => new Response(new ReadableStream({
+    pull(c) {
+      pulls++;
+      c.enqueue(new TextEncoder().encode(JSON.stringify(entry(`e${pulls}`)) + "\n"));
+    },
+  }), { status: 200 }));
+  const ih = new Invitehook({ secretKey: sk, fetch });
+  const ac = new AbortController();
+  const seen = [];
+  await assert.rejects(async () => {
+    for await (const e of ih.entries.export({ signal: ac.signal })) {
+      seen.push(e.id);
+      if (seen.length === 3) ac.abort();
+    }
+  }, (e) => e.name === "AbortError");
+  assert.equal(seen.length, 3);
 });

@@ -123,8 +123,15 @@ test("getEntry reads with the key, or with a verify token", async () => {
   assert.equal(fetch.calls[1].headers.authorization, "Bearer vt_9");
 });
 
-test("key checks: missing, malformed, and a secret key in a browser", async () => {
-  assert.throws(() => createInvitehook({}), (e) => e.code === "invalid_key");
+test("key checks: missing (on first call), malformed, and a secret key in a browser", async () => {
+  // A missing key must not throw at import/build time, only when a call needs it.
+  const lazy = createInvitehook({ fetch: mockFetch({}) });
+  await assert.rejects(lazy.join("a@b.co"), (e) => e.code === "invalid_key" && /Missing publishable key/.test(e.message));
+  await assert.rejects(createInvitehook({ publishableKey: "", fetch: mockFetch({}) }).join("a@b.co"), (e) => e.code === "invalid_key");
+  // A verify token works even without a key.
+  const fetch = mockFetch({ status: 200, body: { id: "e", status: "VERIFIED", rank: 1, ref_code: null } });
+  await createInvitehook({ fetch }).getEntry("e", { token: "vt" });
+  assert.equal(fetch.calls[0].headers.authorization, "Bearer vt");
   assert.throws(() => createInvitehook({ publishableKey: "abc" }), (e) => e.code === "invalid_key");
   // sk_ is fine on a server (the public plane accepts it)...
   createInvitehook({ publishableKey: "sk_live", fetch: mockFetch({}) });
@@ -134,10 +141,12 @@ test("key checks: missing, malformed, and a secret key in a browser", async () =
   });
 });
 
-test("publishable key falls back to INVITEHOOK_PUBLISHABLE_KEY on a server", () => {
+test("publishable key falls back to INVITEHOOK_PUBLISHABLE_KEY on a server", async () => {
   process.env.INVITEHOOK_PUBLISHABLE_KEY = "pk_env";
   try {
-    createInvitehook({ fetch: mockFetch({}) });
+    const fetch = mockFetch({ status: 202, body: { status: "VERIFIED" } });
+    await createInvitehook({ fetch }).join("a@b.co");
+    assert.equal(fetch.calls[0].headers.authorization, "Bearer pk_env");
   } finally {
     delete process.env.INVITEHOOK_PUBLISHABLE_KEY;
   }
@@ -180,4 +189,48 @@ test("url helpers", () => {
   assert.equal(tokenFromUrl("https://x.io/verify?token=t1"), "t1");
   assert.equal(shareLink("https://x.io/?ref={code}", "AB"), "https://x.io/?ref=AB");
   assert.equal(shareLink("https://x.io/start?utm=1", "AB"), "https://x.io/start?utm=1&ref=AB");
+});
+
+test("a stale remembered code is dropped and the join retried without it", async () => {
+  await asBrowser(async (store) => {
+    const fetch = mockFetch(
+      { status: 422, body: { error: { code: "invalid_code", message: "expired" } } },
+      { status: 202, body: { status: "VERIFIED" } },
+      { status: 202, body: { status: "VERIFIED" } },
+    );
+    const ih = createInvitehook({ publishableKey: pk, fetch });
+    assert.equal(ih.refCode, "OLD123");
+    assert.deepEqual(await ih.join("ben@example.com"), { status: "VERIFIED" });
+    assert.equal(fetch.calls[0].body.ref_code, "OLD123");
+    assert.equal(fetch.calls[1].body.ref_code, undefined);
+    assert.equal(store.size, 0, "the stored code is forgotten");
+    // Still on the page with ?ref=OLD123: never attached again this session.
+    assert.equal(ih.refCode, null);
+    await ih.join("cy@example.com");
+    assert.equal(fetch.calls[2].body.ref_code, undefined);
+  }, "https://example.com/?ref=OLD123");
+});
+
+test("a used-up remembered code (409) is dropped too", async () => {
+  await asBrowser(async () => {
+    const fetch = mockFetch(
+      { status: 409, body: { error: { code: "conflict", message: "no uses left" } } },
+      { status: 202, body: { status: "VERIFIED" } },
+    );
+    await createInvitehook({ publishableKey: pk, fetch }).join("a@b.co");
+    assert.equal(fetch.calls.length, 2);
+  }, "https://example.com/?ref=FULL1");
+});
+
+test("a code passed explicitly is never dropped: the refusal reaches the caller", async () => {
+  const fetch = mockFetch({ status: 422, body: { error: { code: "invalid_code", message: "nope" } } });
+  const ih = createInvitehook({ publishableKey: pk, fetch });
+  await assert.rejects(ih.join({ email: "a@b.co", ref_code: "TYPO" }), (e) => e.code === "invalid_code");
+  assert.equal(fetch.calls.length, 1);
+});
+
+test("runJoin and runConfirm load from the root entry, without React", async () => {
+  const root = await import("../dist/index.js");
+  assert.equal(typeof root.runJoin, "function");
+  assert.equal(typeof root.runConfirm, "function");
 });

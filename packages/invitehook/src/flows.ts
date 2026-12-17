@@ -2,10 +2,10 @@
  * The join and confirm flows as plain state machines, so the React hooks stay thin and the logic
  * is testable without a renderer. Usable from any UI library (Vue, Svelte, Solid, vanilla).
  */
-import type { ConfirmedEntry, InvitehookClient, JoinInput } from "../client.js";
-import type { RequestOptions } from "../core.js";
-import { InvitehookError, isInvitehookError } from "../errors.js";
-import type { JoinResult } from "../types.js";
+import type { ConfirmedEntry, InvitehookClient, JoinInput } from "./client.js";
+import type { RequestOptions } from "./core.js";
+import { InvitehookError, isInvitehookError } from "./errors.js";
+import type { JoinResult } from "./types.js";
 
 export type JoinState =
   | { status: "idle"; result: null; error: null }

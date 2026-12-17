@@ -12,7 +12,7 @@ import {
 } from "./core.js";
 import { InvitehookError } from "./errors.js";
 import type { JoinRequest, JoinResult, PublicEntry } from "./types.js";
-import { rememberRef, shareLink, tokenFromUrl } from "./url.js";
+import { forgetRef, rememberRef, shareLink, tokenFromUrl } from "./url.js";
 
 export interface InvitehookOptions extends ClientOptions {
   /**
@@ -37,7 +37,9 @@ export interface InvitehookOptions extends ClientOptions {
 export type JoinInput = Omit<JoinRequest, "ref_code"> & {
   /**
    * The referral or bypass code. Omitted (`undefined`): the code from `?ref=` or the one
-   * remembered from an earlier page, if any. `null`: send no code.
+   * remembered from an earlier page, if any; if the API refuses that code (expired, inactive,
+   * used up), the join is retried without it, so a stale link never blocks a sign-up.
+   * `null`: send no code. A code you pass yourself is never dropped: a refusal throws.
    */
   ref_code?: string | null;
 };
@@ -83,26 +85,39 @@ export interface InvitehookClient {
  */
 export function createInvitehook(options: InvitehookOptions = {}): InvitehookClient {
   const browser = isBrowser();
-  const key = options.publishableKey ?? (browser ? undefined : readEnv("INVITEHOOK_PUBLISHABLE_KEY"));
-  if (!key) {
-    throw new InvitehookError(
-      "invalid_key",
-      "Missing publishable key. Pass createInvitehook({ publishableKey: \"pk_…\" }); copy it from the console's Settings → API keys.",
-    );
-  }
-  if (key.startsWith("sk_")) {
-    if (browser) {
+  const checkKey = (key: string): void => {
+    if (key.startsWith("sk_")) {
+      if (browser) {
+        throw new InvitehookError(
+          "invalid_key",
+          "A secret key (sk_…) must never reach a browser: anyone could read and change your whole list. Use the publishable key (pk_…) here, and rotate the secret key in the console if it has shipped.",
+        );
+      }
+    } else if (!key.startsWith("pk_")) {
+      throw new InvitehookError("invalid_key", "That doesn't look like an invitehook key: it should start with pk_.");
+    }
+  };
+  // A wrong key is a bug: refuse it now. A missing one may only mean the env isn't set at build
+  // time (next build, prerendering): refuse it on the first call instead.
+  if (options.publishableKey) checkKey(options.publishableKey);
+  let key: string | undefined = options.publishableKey || undefined;
+  const resolveKey = (): string => {
+    if (key) return key;
+    const fromEnv = browser ? undefined : readEnv("INVITEHOOK_PUBLISHABLE_KEY");
+    if (!fromEnv) {
       throw new InvitehookError(
         "invalid_key",
-        "A secret key (sk_…) must never reach a browser: anyone could read and change your whole list. Use the publishable key (pk_…) here, and rotate the secret key in the console if it has shipped.",
+        "Missing publishable key. Pass createInvitehook({ publishableKey: \"pk_…\" }); copy it from the console's Settings → API keys.",
       );
     }
-  } else if (!key.startsWith("pk_")) {
-    throw new InvitehookError("invalid_key", "That doesn't look like an invitehook key: it should start with pk_.");
-  }
+    checkKey(fromEnv);
+    return (key = fromEnv);
+  };
 
   const cfg: TransportConfig = {
-    key,
+    get key(): string {
+      return resolveKey();
+    },
     baseUrl: normalizeBaseUrl(options.baseUrl),
     fetch: resolveFetch(options.fetch),
     timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -111,11 +126,13 @@ export function createInvitehook(options: InvitehookOptions = {}): InvitehookCli
     headers: userAgentHeaders(),
   };
   const remember = options.rememberRef ?? true;
+  // Codes the API refused this session: never attached automatically again.
+  const refused = new Set<string>();
   let rememberedRef: string | null = browser && remember ? rememberRef() : null;
 
   const currentRef = (): string | null => {
     if (browser && remember) rememberedRef = rememberRef();
-    return rememberedRef;
+    return rememberedRef && !refused.has(rememberedRef.toUpperCase()) ? rememberedRef : null;
   };
 
   const shareBase = (): string | null => {
@@ -135,14 +152,30 @@ export function createInvitehook(options: InvitehookOptions = {}): InvitehookCli
         throw new InvitehookError("invalid_request", "An email address is required.");
       }
       body.email = body.email.trim();
-      const ref = body.ref_code === undefined ? currentRef() : body.ref_code;
-      const payload: JoinRequest = { ...body, ref_code: ref?.trim() || undefined };
-      return requestJson<JoinResult>(cfg, {
-        method: "POST",
-        path: "/v1/public/waitlist",
-        body: payload,
-        options: requestOptions,
-      });
+      const auto = body.ref_code === undefined;
+      const ref = (auto ? currentRef() : body.ref_code)?.trim() || undefined;
+      const send = (ref_code: string | undefined): Promise<JoinResult> =>
+        requestJson<JoinResult>(cfg, {
+          method: "POST",
+          path: "/v1/public/waitlist",
+          body: { ...body, ref_code } satisfies JoinRequest,
+          options: requestOptions,
+        });
+      try {
+        return await send(ref);
+      } catch (err) {
+        // A code we attached on our own (an old link, an expired or used-up code) must never cost
+        // the visitor their place: drop it and join without it. A code you passed still throws.
+        if (
+          auto && ref && err instanceof InvitehookError &&
+          (err.code === "invalid_code" || err.code === "conflict")
+        ) {
+          refused.add(ref.toUpperCase());
+          forgetRef();
+          return send(undefined);
+        }
+        throw err;
+      }
     },
 
     async confirm(token, requestOptions) {
@@ -169,7 +202,11 @@ export function createInvitehook(options: InvitehookOptions = {}): InvitehookCli
 
     async getEntry(id, requestOptions = {}) {
       const { token, ...rest } = requestOptions;
-      return requestJson<PublicEntry>(token ? { ...cfg, key: token } : cfg, {
+      // Built field by field: spreading cfg would read its key, which may not be set.
+      const auth: TransportConfig = token
+        ? { key: token, baseUrl: cfg.baseUrl, fetch: cfg.fetch, timeoutMs: cfg.timeoutMs, maxRetries: 0, headers: cfg.headers }
+        : cfg;
+      return requestJson<PublicEntry>(auth, {
         method: "GET",
         path: `/v1/public/waitlist/${encodeURIComponent(id)}`,
         idempotent: true,

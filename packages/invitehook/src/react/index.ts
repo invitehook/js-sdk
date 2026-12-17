@@ -17,9 +17,9 @@ import {
   type JoinState,
   runConfirm,
   runJoin,
-} from "./flows.js";
+} from "../flows.js";
 
-export { type ConfirmState, type JoinState, runConfirm, runJoin } from "./flows.js";
+export { type ConfirmState, type JoinState, runConfirm, runJoin } from "../flows.js";
 
 /** Options for the hooks: client options, or a client you made yourself. */
 export type HookOptions = InvitehookOptions | { client: InvitehookClient };

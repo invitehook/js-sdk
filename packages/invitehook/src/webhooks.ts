@@ -146,13 +146,17 @@ export interface WebhookHandlerOptions {
  * invitehook retries), and 200 otherwise.
  */
 export function webhookHandler(options: WebhookHandlerOptions = {}): (request: Request) => Promise<Response> {
-  // Fail at startup, not on the first delivery, when the secret is missing.
-  resolveSecrets(options.secret);
+  // A missing secret is reported on the first delivery (a 500, so invitehook retries), not at
+  // import time, which would break builds that run without runtime secrets.
   return async (request: Request): Promise<Response> => {
     let event: WebhookEvent;
     try {
       event = await verifyWebhook(request, options.secret);
     } catch (err) {
+      if (err instanceof InvitehookError && err.code === "invalid_key") {
+        console.error(`invitehook webhook: ${err.message}`);
+        return Response.json({ error: { code: "misconfigured", message: "Webhook secret not configured." } }, { status: 500 });
+      }
       if (err instanceof InvitehookError) {
         return Response.json({ error: { code: err.code, message: err.message } }, { status: err.status || 400 });
       }

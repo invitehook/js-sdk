@@ -38,7 +38,7 @@ const { status } = await invitehook.join("ada@example.com");
 // "ACCEPTED": you're in (open registration)
 ```
 
-If the visitor arrived through a referral link (`?ref=K7Q2MXRT`), `join()` credits the referrer automatically. The code is remembered for 30 days, even if they sign up on a different page.
+If the visitor arrived through a referral link (`?ref=K7Q2MXRT`), `join()` credits the referrer automatically. The code is remembered for 30 days, even if they sign up on a different page. If the code has expired or run out of uses, the visitor still joins, just without the credit.
 
 ### 2. Gate your login (your server)
 
@@ -115,6 +115,7 @@ The SDK enforces this split:
 - `createInvitehook` refuses an `sk_` key in a browser.
 - `new Invitehook()` refuses to run in a browser.
 - `new Invitehook()` also refuses a `pk_` key, and its error says which key to use instead.
+- A missing key is reported on the first call, not at import, so `next build` and Docker builds work without runtime secrets.
 
 ## Your site: `invitehook`
 
@@ -234,7 +235,14 @@ export default function Verify() {
 
 ### Other UI libraries
 
-The hooks are thin wrappers around `runJoin` and `runConfirm`, two plain state machines with no React inside. Vue, Svelte, Solid and vanilla JS can use them directly.
+The hooks are thin wrappers around `runJoin` and `runConfirm`, two plain state machines with no React inside. Import them from `invitehook` to use them with Vue, Svelte, Solid or vanilla JS:
+
+```ts
+import { createInvitehook, runJoin } from "invitehook";
+
+const invitehook = createInvitehook({ publishableKey: "pk_…" });
+await runJoin(invitehook, email, (state) => render(state)); // idle → submitting → success | error
+```
 
 ## Your server: `invitehook/server`
 

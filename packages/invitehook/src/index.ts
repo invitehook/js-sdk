@@ -30,5 +30,6 @@ export {
   isInvitehookError,
 } from "./errors.js";
 export * from "./types.js";
+export { type ConfirmState, IDLE_CONFIRM, IDLE_JOIN, type JoinState, runConfirm, runJoin } from "./flows.js";
 export { forgetRef, refFromUrl, rememberRef, shareLink, storedRef, tokenFromUrl } from "./url.js";
 export { VERSION } from "./version.js";
