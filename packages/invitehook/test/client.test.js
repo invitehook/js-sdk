@@ -1,0 +1,183 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createInvitehook, InvitehookError, isInvitehookError, shareLink, refFromUrl, tokenFromUrl, VERSION } from "../dist/index.js";
+import { asBrowser, mockFetch } from "./helpers.js";
+import { readFileSync } from "node:fs";
+
+const pk = "pk_test_123";
+
+test("VERSION matches package.json", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.equal(VERSION, pkg.version);
+});
+
+test("join posts the email with the publishable key and returns the status", async () => {
+  const fetch = mockFetch({ status: 202, body: { status: "PENDING_VERIFY" } });
+  const ih = createInvitehook({ publishableKey: pk, fetch });
+  assert.deepEqual(await ih.join("  ada@example.com "), { status: "PENDING_VERIFY" });
+  const [call] = fetch.calls;
+  assert.equal(call.url.href, "https://api.invitehook.com/v1/public/waitlist");
+  assert.equal(call.method, "POST");
+  assert.equal(call.headers.authorization, `Bearer ${pk}`);
+  assert.equal(call.headers["content-type"], "application/json");
+  assert.deepEqual(call.body, { email: "ada@example.com" });
+});
+
+test("join passes data, meta, consent and an explicit ref_code", async () => {
+  const fetch = mockFetch({ status: 202, body: { status: "VERIFIED" } });
+  const ih = createInvitehook({ publishableKey: pk, fetch, baseUrl: "https://api.invitehook.dev/" });
+  await ih.join({ email: "a@b.co", ref_code: "launch50", data: { use: "x" }, meta: { src: "hn" }, marketing_consent: true });
+  assert.equal(fetch.calls[0].url.origin, "https://api.invitehook.dev");
+  assert.deepEqual(fetch.calls[0].body, { email: "a@b.co", ref_code: "launch50", data: { use: "x" }, meta: { src: "hn" }, marketing_consent: true });
+});
+
+test("join refuses an empty email without a request", async () => {
+  const fetch = mockFetch({ status: 202, body: {} });
+  const ih = createInvitehook({ publishableKey: pk, fetch });
+  await assert.rejects(ih.join(" "), (e) => e.code === "invalid_request");
+  assert.equal(fetch.calls.length, 0);
+});
+
+for (const [status, body, code] of [
+  [400, { success: false, error: [{ path: ["email"], message: "Invalid email" }] }, "invalid_request"],
+  [401, { error: { code: "unauthorized", message: "bad key" } }, "unauthorized"],
+  [409, { error: { code: "conflict", message: "no uses left" } }, "conflict"],
+  [410, { error: { code: "gone", message: "expired" } }, "gone"],
+  [422, { error: { code: "disposable_email", message: "nope" } }, "disposable_email"],
+  [422, { error: { code: "invalid_code", message: "nope" } }, "invalid_code"],
+  [429, { error: { code: "rate_limited", message: "slow down" } }, "rate_limited"],
+  [503, { error: { code: "misconfigured", message: "verify_url" } }, "misconfigured"],
+  [502, "<html>bad gateway</html>", "internal"],
+  [418, undefined, "unknown"],
+]) {
+  test(`HTTP ${status} becomes InvitehookError ${code}`, async () => {
+    const fetch = mockFetch({ status, body, headers: { "x-invitehook-request-id": "req_1" } });
+    const ih = createInvitehook({ publishableKey: pk, fetch });
+    const err = await ih.join("a@b.co").catch((e) => e);
+    assert.ok(err instanceof InvitehookError);
+    assert.ok(isInvitehookError(err));
+    assert.equal(err.code, code);
+    assert.equal(err.status, status);
+    assert.equal(err.requestId, "req_1");
+    assert.equal(typeof err.userMessage, "string");
+    assert.equal(fetch.calls.length, 1, "the browser client never retries");
+  });
+}
+
+test("a validator 400 carries the issues in its message", async () => {
+  const fetch = mockFetch({ status: 400, body: { success: false, error: [{ path: ["email"], message: "Invalid email" }] } });
+  const err = await createInvitehook({ publishableKey: pk, fetch }).join("x@y.zz").catch((e) => e);
+  assert.equal(err.message, "email: Invalid email");
+  assert.equal(err.userMessage, "Please enter a valid email address.");
+});
+
+test("network errors and timeouts get their own codes", async () => {
+  const down = createInvitehook({ publishableKey: pk, fetch: mockFetch(new TypeError("fetch failed")) });
+  assert.equal((await down.join("a@b.co").catch((e) => e)).code, "network_error");
+
+  const slow = createInvitehook({
+    publishableKey: pk,
+    timeoutMs: 20,
+    fetch: (_u, init) => new Promise((_r, reject) => init.signal.addEventListener("abort", () => reject(new DOMException("x", "AbortError")))),
+  });
+  const err = await slow.join("a@b.co").catch((e) => e);
+  assert.equal(err.code, "timeout");
+  assert.equal(err.retryable, true);
+});
+
+test("the caller's own abort is not turned into a network error", async () => {
+  const ih = createInvitehook({
+    publishableKey: pk,
+    fetch: (_u, init) => new Promise((_r, reject) => init.signal.addEventListener("abort", () => reject(new DOMException("x", "AbortError")))),
+  });
+  const ac = new AbortController();
+  const p = ih.join("a@b.co", { signal: ac.signal });
+  ac.abort();
+  const err = await p.catch((e) => e);
+  assert.equal(err.name, "AbortError");
+});
+
+test("confirm spends the token and builds the share link", async () => {
+  const entry = { id: "e1", status: "VERIFIED", rank: 12, ref_code: "K7Q2MXRT" };
+  const fetch = mockFetch({ status: 200, body: entry });
+  const ih = createInvitehook({ publishableKey: pk, fetch, shareUrl: "https://example.com/join?ref={code}" });
+  const confirmed = await ih.confirm("tok_1");
+  assert.deepEqual(fetch.calls[0].body, { token: "tok_1" });
+  assert.equal(fetch.calls[0].url.pathname, "/v1/public/waitlist/confirm");
+  assert.equal(confirmed.rank, 12);
+  assert.equal(confirmed.share_url, "https://example.com/join?ref=K7Q2MXRT");
+});
+
+test("confirm without a token outside a browser refuses clearly", async () => {
+  const ih = createInvitehook({ publishableKey: pk, fetch: mockFetch({ status: 200, body: {} }) });
+  await assert.rejects(ih.confirm(), (e) => e.code === "invalid_request" && /token/.test(e.message));
+});
+
+test("getEntry reads with the key, or with a verify token", async () => {
+  const fetch = mockFetch({ status: 200, body: { id: "e 1", status: "VERIFIED", rank: 3, ref_code: null } });
+  const ih = createInvitehook({ publishableKey: pk, fetch });
+  await ih.getEntry("e 1");
+  await ih.getEntry("e 1", { token: "vt_9" });
+  assert.equal(fetch.calls[0].url.pathname, "/v1/public/waitlist/e%201");
+  assert.equal(fetch.calls[0].headers.authorization, `Bearer ${pk}`);
+  assert.equal(fetch.calls[1].headers.authorization, "Bearer vt_9");
+});
+
+test("key checks: missing, malformed, and a secret key in a browser", async () => {
+  assert.throws(() => createInvitehook({}), (e) => e.code === "invalid_key");
+  assert.throws(() => createInvitehook({ publishableKey: "abc" }), (e) => e.code === "invalid_key");
+  // sk_ is fine on a server (the public plane accepts it)...
+  createInvitehook({ publishableKey: "sk_live", fetch: mockFetch({}) });
+  // ...and refused in a browser.
+  await asBrowser(() => {
+    assert.throws(() => createInvitehook({ publishableKey: "sk_live" }), (e) => e.code === "invalid_key" && /never reach a browser/.test(e.message));
+  });
+});
+
+test("publishable key falls back to INVITEHOOK_PUBLISHABLE_KEY on a server", () => {
+  process.env.INVITEHOOK_PUBLISHABLE_KEY = "pk_env";
+  try {
+    createInvitehook({ fetch: mockFetch({}) });
+  } finally {
+    delete process.env.INVITEHOOK_PUBLISHABLE_KEY;
+  }
+});
+
+test("in a browser, ?ref= is remembered and sent with a later join on another page", async () => {
+  await asBrowser(async () => {
+    const fetch = mockFetch({ status: 202, body: { status: "VERIFIED" } });
+    // Landing page with ?ref=
+    globalThis.location = new URL("https://example.com/?ref=ANA123");
+    createInvitehook({ publishableKey: pk, fetch });
+    // Later, the join page without it.
+    globalThis.location = new URL("https://example.com/join");
+    const ih = createInvitehook({ publishableKey: pk, fetch });
+    assert.equal(ih.refCode, "ANA123");
+    await ih.join("ben@example.com");
+    assert.equal(fetch.calls[0].body.ref_code, "ANA123");
+    // null opts out.
+    await ih.join({ email: "c@example.com", ref_code: null });
+    assert.equal(fetch.calls[1].body.ref_code, undefined);
+    // No user-agent header in a browser: CORS only allows Authorization and Content-Type.
+    assert.equal(fetch.calls[0].headers["user-agent"], undefined);
+  }, "https://example.com/?ref=ANA123");
+});
+
+test("in a browser, confirm reads ?token= and shares on the page's origin", async () => {
+  await asBrowser(async () => {
+    const fetch = mockFetch({ status: 200, body: { id: "e", status: "VERIFIED", rank: 1, ref_code: "ZZ9" } });
+    const ih = createInvitehook({ publishableKey: pk, fetch });
+    const entry = await ih.confirm();
+    assert.deepEqual(fetch.calls[0].body, { token: "abc" });
+    assert.equal(entry.share_url, "https://example.com/?ref=ZZ9");
+  }, "https://example.com/verify?token=abc");
+});
+
+test("url helpers", () => {
+  assert.equal(refFromUrl("https://x.io/?ref=AB12"), "AB12");
+  assert.equal(refFromUrl("https://x.io/?ref=<script>"), null);
+  assert.equal(refFromUrl("https://x.io/"), null);
+  assert.equal(tokenFromUrl("https://x.io/verify?token=t1"), "t1");
+  assert.equal(shareLink("https://x.io/?ref={code}", "AB"), "https://x.io/?ref=AB");
+  assert.equal(shareLink("https://x.io/start?utm=1", "AB"), "https://x.io/start?utm=1&ref=AB");
+});

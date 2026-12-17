@@ -2,6 +2,7 @@
   "name": "invitehook-monorepo",
   "private": true,
   "scripts": {
+    "gen": "openapi-typescript ${INVITEHOOK_OPENAPI:-../invitehook/devdocs/src/openapi.json} -o packages/invitehook/src/generated/openapi.ts",
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "publish:npm": "pnpm -r publish",
@@ -10,6 +11,14 @@
     "publish:check": "pnpm -r publish --dry-run --no-git-checks && pnpm dlx jsr publish --dry-run --allow-dirty"
   },
   "devDependencies": {
+    "@types/react": "^19.3.4",
+    "openapi-typescript": "^7.13.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^5.9.0"
+  },
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=20"
   }
 }

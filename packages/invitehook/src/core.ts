@@ -1,0 +1,212 @@
+import { errorFromResponse, InvitehookError } from "./errors.js";
+import { VERSION } from "./version.js";
+
+export const DEFAULT_BASE_URL = "https://api.invitehook.com";
+export const DEFAULT_TIMEOUT_MS = 10_000;
+const REQUEST_ID_HEADER = "x-invitehook-request-id";
+
+/** What every client accepts besides its key. */
+export interface ClientOptions {
+  /** API origin. Default `https://api.invitehook.com`; staging is `https://api.invitehook.dev`. */
+  baseUrl?: string;
+  /** Your own fetch (tests, proxies, instrumented clients). Default: the global `fetch`. */
+  fetch?: typeof fetch;
+  /** Abort a request after this many milliseconds. Default 10 000. `0` turns it off. */
+  timeoutMs?: number;
+}
+
+/** Per-call options every method accepts as its last argument. */
+export interface RequestOptions {
+  /** Cancels the call, e.g. when a React component unmounts. */
+  signal?: AbortSignal;
+  /** Overrides the client's timeout for this call. */
+  timeoutMs?: number;
+}
+
+export type Query = Record<string, string | number | boolean | null | undefined>;
+
+export interface HttpRequest {
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  path: string;
+  query?: Query | undefined;
+  body?: unknown;
+  /** Safe to send again after a network error or a 5xx. */
+  idempotent?: boolean;
+  options?: RequestOptions | undefined;
+}
+
+export interface TransportConfig {
+  key: string;
+  baseUrl: string;
+  fetch: typeof fetch;
+  timeoutMs: number;
+  /** Extra attempts after a network error, timeout or 5xx on an idempotent call. */
+  maxRetries: number;
+  /** Extra headers; in a browser the API's CORS allows only Authorization and Content-Type. */
+  headers: Record<string, string>;
+}
+
+/** True in a browser main thread or worker; false in Node, Bun, Deno and Workers. */
+export function isBrowser(): boolean {
+  const g = globalThis as { window?: unknown; document?: unknown; importScripts?: unknown };
+  return (typeof g.window === "object" && typeof g.document === "object") ||
+    typeof g.importScripts === "function";
+}
+
+/** Reads an environment variable in Node, Bun and Deno; undefined anywhere else. */
+export function readEnv(name: string): string | undefined {
+  const g = globalThis as {
+    process?: { env?: Record<string, string | undefined> };
+    Deno?: { env?: { get(name: string): string | undefined } };
+  };
+  try {
+    const value = g.process?.env?.[name] ?? g.Deno?.env?.get(name);
+    return value === "" ? undefined : value;
+  } catch {
+    // Deno without --allow-env throws.
+    return undefined;
+  }
+}
+
+export function resolveFetch(custom: typeof fetch | undefined): typeof fetch {
+  const impl = custom ?? (globalThis.fetch as typeof fetch | undefined);
+  if (typeof impl !== "function") {
+    throw new InvitehookError(
+      "unknown",
+      "No fetch implementation found. Use Node 20+, or pass { fetch } to the client.",
+    );
+  }
+  // Calling a detached window.fetch throws "Illegal invocation" in browsers.
+  return custom ? custom : impl.bind(globalThis);
+}
+
+export function normalizeBaseUrl(url: string | undefined): string {
+  return (url ?? readEnv("INVITEHOOK_BASE_URL") ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+}
+
+export function userAgentHeaders(): Record<string, string> {
+  return isBrowser() ? {} : { "user-agent": `invitehook-js/${VERSION}` };
+}
+
+function buildUrl(base: string, path: string, query: Query | undefined): string {
+  const url = new URL(base + path);
+  if (query) {
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
+    }
+  }
+  return url.toString();
+}
+
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(t);
+      reject(signal.reason);
+    }, { once: true });
+  });
+
+/** Backoff before retry n (1-based): 300 ms, 600 ms, 1.2 s … with ±25% jitter. */
+export function backoffMs(attempt: number): number {
+  const base = 300 * 2 ** (attempt - 1);
+  return Math.round(base * (0.75 + Math.random() * 0.5));
+}
+
+/** Sends one request and returns the raw Response for 2xx; throws InvitehookError otherwise. */
+export async function send(cfg: TransportConfig, req: HttpRequest): Promise<Response> {
+  const attempts = 1 + (req.idempotent ? Math.max(0, cfg.maxRetries) : 0);
+  let lastError: InvitehookError | undefined;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    if (attempt > 1) await sleep(backoffMs(attempt - 1), req.options?.signal);
+    try {
+      const res = await sendOnce(cfg, req);
+      if (res.ok) return res;
+      const body = await readBody(res);
+      const error = errorFromResponse(res.status, body, res.headers.get(REQUEST_ID_HEADER));
+      // 5xx other than misconfigured (a setting, not a blip) may pass on its own.
+      if (res.status >= 500 && error.code !== "misconfigured") {
+        lastError = error;
+        continue;
+      }
+      throw error;
+    } catch (err) {
+      if (err instanceof InvitehookError) {
+        if (err.code === "network_error" || err.code === "timeout") {
+          lastError = err;
+          continue;
+        }
+        throw err;
+      }
+      throw err;
+    }
+  }
+  throw lastError!;
+}
+
+async function sendOnce(cfg: TransportConfig, req: HttpRequest): Promise<Response> {
+  const timeoutMs = req.options?.timeoutMs ?? cfg.timeoutMs;
+  const controller = new AbortController();
+  const outer = req.options?.signal;
+  if (outer?.aborted) throw outer.reason ?? new DOMException("Aborted", "AbortError");
+  const onAbort = (): void => controller.abort(outer?.reason);
+  outer?.addEventListener("abort", onAbort, { once: true });
+  let timedOut = false;
+  const timer = timeoutMs > 0
+    ? setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs)
+    : undefined;
+
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${cfg.key}`,
+    accept: "application/json",
+    ...cfg.headers,
+  };
+  let body: string | undefined;
+  if (req.body !== undefined) {
+    headers["content-type"] = "application/json";
+    body = JSON.stringify(req.body);
+  }
+  try {
+    return await cfg.fetch(buildUrl(cfg.baseUrl, req.path, req.query), {
+      method: req.method,
+      headers,
+      body,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (timedOut) {
+      throw new InvitehookError("timeout", `No answer from invitehook within ${timeoutMs} ms.`, {
+        cause: err,
+      });
+    }
+    // The caller's own abort propagates untouched, as fetch would.
+    if (outer?.aborted) throw outer.reason ?? err;
+    throw new InvitehookError("network_error", `Could not reach invitehook: ${String(err)}`, {
+      cause: err,
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+    outer?.removeEventListener("abort", onAbort);
+  }
+}
+
+async function readBody(res: Response): Promise<unknown> {
+  const text = await res.text().catch(() => "");
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+/** Sends and parses a JSON body; undefined for 204. */
+export async function requestJson<T>(cfg: TransportConfig, req: HttpRequest): Promise<T> {
+  const res = await send(cfg, req);
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}

@@ -1,26 +1,74 @@
 {
   "name": "@invitehook/invitehook",
-  "version": "0.0.0",
-  "description": "invitehook",
+  "version": "0.1.0",
+  "description": "The official JavaScript SDK for invitehook, under its scope. Identical to the `invitehook` package.",
   "license": "MIT",
   "type": "module",
+  "sideEffects": false,
+  "homepage": "https://invitehook.com/docs",
+  "keywords": [
+    "invitehook",
+    "waitlist",
+    "early-access",
+    "referral",
+    "invite",
+    "beta",
+    "launch",
+    "webhooks",
+    "react",
+    "nextjs",
+    "cloudflare-workers"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    }
+    },
+    "./server": {
+      "types": "./dist/server/index.d.ts",
+      "default": "./dist/server/index.js"
+    },
+    "./react": {
+      "types": "./dist/react/index.d.ts",
+      "default": "./dist/react/index.js"
+    },
+    "./package.json": "./package.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
   "scripts": {
-    "build": "tsc -p .",
+    "build": "rm -rf dist && tsc -p . && cp ../../README.md ../../LICENSE .",
     "test": "node --test test/*.test.js",
     "prepublishOnly": "pnpm run build"
   },
+  "dependencies": {
+    "invitehook": "workspace:*"
+  },
   "publishConfig": {
     "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/invitehook/js-sdk.git",
+    "directory": "packages/scoped"
+  },
+  "bugs": {
+    "url": "https://github.com/invitehook/js-sdk/issues"
   }
 }

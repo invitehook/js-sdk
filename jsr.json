@@ -1,15 +1,21 @@
 {
   "name": "@invitehook/js-sdk",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "license": "MIT",
-  "exports": "./mod.ts",
+  "exports": {
+    ".": "./packages/invitehook/src/index.ts",
+    "./server": "./packages/invitehook/src/server/index.ts",
+    "./react": "./packages/invitehook/src/react/index.ts"
+  },
+  "imports": {
+    "react": "npm:react@^19.0.0"
+  },
   "publish": {
     "include": [
       "jsr.json",
-      "mod.ts",
       "README.md",
-      "packages/invitehook/src",
-      "assets"
+      "LICENSE",
+      "packages/invitehook/src"
     ]
   }
 }
