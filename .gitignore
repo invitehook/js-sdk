@@ -5,3 +5,4 @@ dist
 packages/*/README.md
 packages/*/LICENSE
 .playwright-mcp
+packages/*/llms.txt

@@ -1,0 +1,94 @@
+# invitehook
+
+> invitehook is a hosted waitlist API for developers. Your app keeps its own UI and auth; invitehook stores the waitlist, sends confirmation and acceptance emails through your own email provider (Plunk or Resend), ranks the queue, records referrals and bypass/partner codes, gates logins, and posts webhooks. The JavaScript SDK is the npm package `invitehook` (also `@invitehook/invitehook` on npm and `@invitehook/js-sdk` on JSR).
+
+Docs: https://invitehook.com/docs · API reference: https://invitehook.com/docs/reference/ · Console (keys, settings): https://app.invitehook.com
+
+## When it fits
+
+- A product before or around launch that wants a waitlist, early access, a private beta or invite-only signup.
+- Referral loops ("move up by sharing your link"), invite or bypass codes, partner and creator codes with reports.
+- Letting people in gradually, then opening registration on launch day without removing the waitlist (`access_mode: "open"`).
+
+## What it does not do
+
+- It is not authentication. Sign-in stays with the app's auth provider (Clerk, Auth.js, Supabase, Lucia…). invitehook answers "may this signed-in email use the app yet?".
+- It sends no email until the project connects Plunk or Resend in the console. A new project takes joins with email verification off.
+- It does not host a waitlist page. The app shows the form, using the SDK's components or its own markup.
+
+## Rules an implementation must follow
+
+- Two keys per project. Publishable `pk_…` goes in browser code (join, confirm, read one entry). Secret `sk_…` stays on the server only (everything else). Never put `sk_` in client code or in `NEXT_PUBLIC_`/`PUBLIC_`/`VITE_` variables.
+- Environment variables: `INVITEHOOK_SECRET_KEY`, `INVITEHOOK_PUBLISHABLE_KEY` (server-side fallback), `INVITEHOOK_WEBHOOK_SECRET`, optional `INVITEHOOK_BASE_URL`.
+- Gate access on the server (`guard()` or `access()`), after the auth provider identifies the user. A client-side check is not a gate.
+- Branch on `status`, not just yes/no: `ACCEPTED` (let in), `VERIFIED` (waiting, has `rank`), `PENDING_VERIFY` (must confirm email), `REJECTED`, `UNLISTED` (no entry: send to the waitlist).
+- Webhooks are at-least-once: deduplicate on `event_id`, answer 2xx within 10 s, throw to get a retry.
+- Errors are `InvitehookError` with a stable `code`; show `error.userMessage` to people.
+
+## Install
+
+```bash
+npm i invitehook
+```
+
+## Join form (any framework, no build step)
+
+```html
+<script type="module" src="https://esm.sh/invitehook@0.1.0/elements"></script>
+<invitehook-waitlist publishable-key="pk_…"></invitehook-waitlist>
+```
+
+Attributes: `code-field`, `consent="…"`, `success-url`, `button-label`, per-status `pending-title`/`verified-title`/`accepted-title` (and `-text`). Extra inputs with `slot="fields"` and a `name` are stored as the entry's `data`. Events: `invitehook:joined`, `invitehook:error`.
+
+## Verify page (the link in the confirmation email, `verify_url` in settings)
+
+```html
+<invitehook-verify publishable-key="pk_…" share-url="https://example.com/?ref={code}" join-url="/"></invitehook-verify>
+```
+
+Confirms on load from `?token=`, shows rank and a share link. Event: `invitehook:confirmed`.
+
+## Without components
+
+```ts
+import { createInvitehook } from "invitehook";
+const invitehook = createInvitehook({ publishableKey: "pk_…" });
+const { status } = await invitehook.join("ada@example.com"); // ?ref= is attached automatically
+const entry = await invitehook.confirm(); // on the verify page: { rank, ref_code, share_url }
+```
+
+React: `import { useInviteHook, useConfirmation } from "invitehook/react"`. Vue/Nuxt: the same names from `invitehook/vue`. Other UI libraries: `runJoin`, `runConfirm` from `invitehook`.
+
+## Login gate (server)
+
+```ts
+import { Invitehook } from "invitehook/server";
+const invitehook = new Invitehook(); // INVITEHOOK_SECRET_KEY
+const gate = await invitehook.guard(email, { waitlistUrl: "/waitlist", waitingUrl: "/waitlist/status" });
+if (!gate.allowed) redirect(gate.redirectTo);
+```
+
+Put it in middleware: Next.js `middleware.ts`, Astro `src/middleware.ts`, Nuxt `server/middleware/*.ts`, SvelteKit `hooks.server.ts`, Express `app.use`. On Cloudflare Workers pass `secretKey` from the Worker env.
+
+## Webhooks (server)
+
+```ts
+import { webhookHandler } from "invitehook/server";
+export const POST = webhookHandler({ // INVITEHOOK_WEBHOOK_SECRET
+  on: { "entry.accepted": (event) => createAccount(event.data.email) },
+});
+```
+
+Events: `entry.verified`, `entry.accepted`, `entry.rejected`, `email.failed`, `webhook.test`. Express/Node: `verifyWebhook({ headers: req.headers, body: req.body }, secret)`.
+
+## Admin (server)
+
+`invitehook.entries.accept({ email })`, `.reject(id)`, `.delete({ email })`, `.all({ status: "VERIFIED" })` (async iterator), `.export()`; `invitehook.codes.create({ is_referral, is_bypass, max_uses })`; `invitehook.partners.create(...)`; `invitehook.settings.update({ require_email_verification: true, verify_url })`; `invitehook.settings.update({ access_mode: "open" })` (permanent).
+
+## Setup checklist for a new project
+
+1. Create a project at https://app.invitehook.com; copy `pk_…` and `sk_…` into env.
+2. Add the join form; add the verify page at the URL set as `verify_url`.
+3. Connect Plunk or Resend in Settings → Email, install the templates, then turn on email verification.
+4. Gate the app with `guard()` in server middleware.
+5. Set the webhook URL and secret in Settings → Webhooks; handle `entry.accepted`.

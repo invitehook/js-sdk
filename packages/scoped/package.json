@@ -52,7 +52,8 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "llms.txt"
   ],
   "peerDependencies": {
     "react": ">=18",
@@ -67,7 +68,7 @@
     }
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p . && cp ../../README.md ../../LICENSE .",
+    "build": "rm -rf dist && tsc -p . && cp ../../README.md ../../LICENSE ../../llms.txt .",
     "test": "node --test test/*.test.js",
     "prepublishOnly": "pnpm run build"
   },

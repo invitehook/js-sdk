@@ -18,6 +18,7 @@
       "jsr.json",
       "README.md",
       "LICENSE",
+      "llms.txt",
       "packages/invitehook/src"
     ]
   }

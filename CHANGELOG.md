@@ -11,6 +11,13 @@ First release. The same code ships as `invitehook` and `@invitehook/invitehook` 
   - `codes`, `partners`, `settings`, `email` and webhook deliveries;
   - `join` and `confirm` from your server.
 - Webhooks: `webhookHandler` for Fetch runtimes, and `verifyWebhook` for Express and Node. The secret is compared in constant time, and you can pass several secrets while rotating.
+- `invitehook/elements`: `<invitehook-waitlist>` and `<invitehook-verify>`, Web Components for plain HTML, Astro, Nuxt and Vue, Svelte and React 19.
+  - Theme them with CSS custom properties and `::part()`.
+  - They fire `invitehook:joined`, `invitehook:confirmed` and `invitehook:error` events.
+  - Importing them on a server does nothing.
 - `invitehook/react`: `useInviteHook` (the join form) and `useConfirmation` (the verify page). Both are SSR-safe.
+- `invitehook/vue`: the same two as Vue composables, SSR-safe in Nuxt.
+- `guard()` is the login gate for middleware. It caches `ACCEPTED` answers for 60 s, and `forgetAccess()` clears them. The README has recipes for Next.js, Astro, Nuxt, SvelteKit and Express.
+- For coding agents: an `llms.txt` ships in the package, and an installable agent skill (`npx skills add invitehook/js-sdk`) lives in `skills/invitehook`.
 - `InvitehookError`, with a stable `code`, `status`, `requestId`, `userMessage` and `retryable`.
 - Types are generated from invitehook's public OpenAPI document.

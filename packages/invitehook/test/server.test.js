@@ -261,3 +261,21 @@ test("guard with cacheTtlMs: 0 asks every time", async () => {
   await ih.guard("a@x.io", { cacheTtlMs: 0 });
   assert.equal(fetch.calls.length, 2);
 });
+
+test("guard forgets a cached ACCEPTED after a delete, and on forgetAccess", async () => {
+  const fetch = mockFetch(
+    { body: { status: "ACCEPTED" } },
+    { status: 204 },
+    { body: { status: "UNLISTED" } },
+    { body: { status: "ACCEPTED" } },
+    { body: { status: "UNLISTED" } },
+  );
+  const ih = new Invitehook({ secretKey: sk, fetch });
+  assert.equal((await ih.guard("a@x.io")).allowed, true);
+  await ih.entries.delete("e1");
+  assert.equal((await ih.guard("a@x.io")).allowed, false);
+  assert.equal((await ih.guard("b@x.io")).allowed, true);
+  ih.forgetAccess(" B@x.io ");
+  assert.equal((await ih.guard("b@x.io")).allowed, false);
+  assert.equal(fetch.calls.length, 5);
+});

@@ -82,7 +82,8 @@ export interface GuardOptions extends RequestOptions {
   /**
    * How long an `ACCEPTED` answer is remembered in this process, in ms, so a guard that runs on
    * every request doesn't call the API every time. Default 60 000; 0 turns it off. Only
-   * `ACCEPTED` is cached: someone still waiting is checked again on their next request.
+   * `ACCEPTED` is cached: someone still waiting is checked again on their next request. An
+   * entry deleted through this client is forgotten at once; see `forgetAccess()` for others.
    */
   cacheTtlMs?: number;
 }
@@ -131,6 +132,9 @@ class Base {
 
 /** The waitlist itself: list, read, accept, reject, delete, export. */
 export class Entries extends Base {
+  /** @internal Called after a delete, so a cached `guard()` answer can't outlive the entry. */
+  onDelete: () => void = () => {};
+
   /** One page of entries, oldest first. Filter by `status`, `email`, `q` (contains), `code_id`, `partner_id`. */
   list(params: ListEntriesParams = {}, options?: RequestOptions): Promise<EntryPage> {
     return this.call({ method: "GET", path: "/v1/entries", query: params as Query, idempotent: true, options });
@@ -174,6 +178,7 @@ export class Entries extends Base {
   async delete(entry: EntryRef, options?: RequestOptions): Promise<void> {
     const entryId = await this.resolve(entry, options);
     await this.call<void>({ method: "DELETE", path: `/v1/entries/${id(entryId)}`, idempotent: true, options });
+    this.onDelete();
   }
 
   /**
@@ -436,6 +441,7 @@ export class Invitehook {
       headers: userAgentHeaders(),
     };
     this.entries = new Entries(this.#cfg);
+    this.entries.onDelete = () => this.#accepted.clear();
     this.codes = new Codes(this.#cfg);
     this.partners = new Partners(this.#cfg);
     this.settings = new SettingsResource(this.#cfg);
@@ -496,6 +502,16 @@ export class Invitehook {
           ? rejectedUrl ?? waiting ?? null
           : waiting ?? null;
     return { ...result, redirectTo };
+  }
+
+  /**
+   * Drops `guard()`'s cached `ACCEPTED` answer for one address, or for everyone. Deleting an entry
+   * through this client does it for you; call it when an entry is deleted elsewhere (the console,
+   * another server), e.g. from your webhook handler.
+   */
+  forgetAccess(email?: string): void {
+    if (email === undefined) this.#accepted.clear();
+    else this.#accepted.delete(email.trim().toLowerCase());
   }
 
   /** Puts someone on the list from your server (a server action, an import, a signup hook). */

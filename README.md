@@ -12,14 +12,27 @@ npm i invitehook
 
 - **No runtime dependencies, 3 KB gzipped in the browser.** It's built on `fetch` and runs in browsers, Node 20+, Bun, Deno and Cloudflare Workers.
 - **Typed from the API itself.** Every request, response and webhook type is generated from invitehook's OpenAPI document.
-- **One package, three entry points:**
-  - `invitehook` for your site.
-  - `invitehook/server` for your backend.
-  - `invitehook/react` for React hooks.
+- **One package, every stack:**
+  - Ready-made components (`<invitehook-waitlist>`, `<invitehook-verify>`) for plain HTML, Astro, Nuxt and Vue, Svelte, and React.
+  - React hooks and Vue composables when you'd rather build your own form.
+  - A server client with a login guard for Next.js, Astro, Nuxt, SvelteKit and Express middleware.
 - **Hard to misuse.**
   - A secret key refuses to load in a browser.
   - Webhook secrets are compared in constant time.
   - Errors carry a stable `code` and a message you can show your users.
+
+## The two-line version
+
+No build step and no framework needed. Paste this into any page:
+
+```html
+<script type="module" src="https://esm.sh/invitehook@0.1.0/elements"></script>
+<invitehook-waitlist publishable-key="pk_…"></invitehook-waitlist>
+```
+
+Pin the version in a CDN URL, as here, so a new release never changes your page without you.
+
+That gives you a working join form. It handles errors, success messages for each status, and referral links. Put `<invitehook-verify publishable-key="pk_…">` on your verify page and people see their place in line and a share link.
 
 ## Quick start
 
@@ -73,6 +86,7 @@ That covers the basics. The rest of this page covers the details.
 
 ## Contents
 
+- [Pick your stack](#pick-your-stack)
 - [Install](#install)
 - [Keys](#keys)
 - [Your site: `invitehook`](#your-site-invitehook)
@@ -83,6 +97,17 @@ That covers the basics. The rest of this page covers the details.
 - [Configuration](#configuration)
 - [Recipes](#recipes)
 - [TypeScript](#typescript)
+
+## Pick your stack
+
+| Stack | Join form | Verify page | Login gate | Webhooks |
+| --- | --- | --- | --- | --- |
+| Plain HTML, any site | `<invitehook-waitlist>` | `<invitehook-verify>` | Your backend | Your backend |
+| Next.js / React | `useInviteHook` or the element | `useConfirmation` or the element | [Middleware](#nextjs-middleware) | [Route handler](#3-react-when-people-get-in-your-webhook) |
+| Astro | The element | The element | [Middleware](#astro) | [Endpoint](#astro) |
+| Nuxt / Vue | The element or `invitehook/vue` | The element or `useConfirmation` | [Server middleware](#nuxt) | [Server route](#nuxt) |
+| SvelteKit, Solid, others | The element | The element | [`hooks.server.ts`](#sveltekit) | [`+server.ts`](#sveltekit) |
+| Express, Fastify, Node | — | — | [`guard()`](#express) | [`verifyWebhook`](#verifywebhook-express-fastify-nodes-http) |
 
 ## Install
 
@@ -97,7 +122,7 @@ If you have no build step, import it from a CDN:
 
 ```html
 <script type="module">
-  import { createInvitehook } from "https://esm.sh/invitehook";
+  import { createInvitehook } from "https://esm.sh/invitehook@0.1.0";
 </script>
 ```
 
@@ -173,6 +198,92 @@ shareLink("https://example.com/start", "K7Q2MXRT");       // https://example.com
 
 `createInvitehook()` calls `rememberRef()` for you. To turn that off, pass `rememberRef: false`.
 
+## Components: `invitehook/elements`
+
+There are two Web Components. They work wherever HTML works, so it's the same markup in every framework.
+
+```html
+<script type="module">
+  import "invitehook/elements"; // or from https://esm.sh/invitehook@0.1.0/elements
+</script>
+
+<invitehook-waitlist publishable-key="pk_…"></invitehook-waitlist>
+
+<!-- on your verify page (the link in the confirmation email) -->
+<invitehook-verify publishable-key="pk_…" share-url="https://example.com/?ref={code}"></invitehook-verify>
+```
+
+### `<invitehook-waitlist>`
+
+| Attribute | Default | |
+| --- | --- | --- |
+| `publishable-key` | required | Your `pk_…` key |
+| `label`, `placeholder`, `button-label` | "Email", "you@example.com", "Join the waitlist" | The words on the form |
+| `code-field` | off | Shows an "Invite code" field, prefilled from `?ref=` |
+| `consent` | off | Text for a marketing-consent checkbox; sends `marketing_consent` |
+| `success-url` | none | Redirect here after a successful join, instead of the success message |
+| `pending-title`, `pending-text`, `verified-title`, `verified-text`, `accepted-title`, `accepted-text` | Sensible copy | The success message for each answer |
+| `invited-text` | "You were invited by a friend." | Shown when the visitor came through a referral link |
+| `base-url` | `https://api.invitehook.com` | |
+
+Your own fields go in `slot="fields"`. Anything with a `name` is sent as the entry's `data`:
+
+```html
+<invitehook-waitlist publishable-key="pk_…" consent="Send me product updates">
+  <input slot="fields" name="company" placeholder="Company">
+</invitehook-waitlist>
+```
+
+### `<invitehook-verify>`
+
+It confirms the address on page load (reading `?token=`) and shows the person's place in line, their share link, a Copy button, and a Share button on phones.
+
+- **Expired link:** they see a "join again" link. Set where it goes with `join-url`.
+- **Copy:** change the wording with `confirmed-title`, `confirmed-text`, `accepted-title`, `accepted-text` and `share-text`.
+- **Manual start:** add `manual` and call `element.confirm()` yourself.
+
+### Events
+
+| Event | `detail` | Cancel it to… |
+| --- | --- | --- |
+| `invitehook:joined` | `{ status, email }` | Skip the `success-url` redirect |
+| `invitehook:confirmed` | `{ entry }` | |
+| `invitehook:error` | `{ error }` (an `InvitehookError`) | |
+
+```js
+document.addEventListener("invitehook:joined", (e) => analytics.track("waitlist_joined", { status: e.detail.status }));
+```
+
+### Styling
+
+The components inherit your page's font and colours and follow dark mode. To restyle them, use CSS custom properties or `::part()`:
+
+```css
+invitehook-waitlist {
+  --ih-accent: #4f46e5;     /* button background */
+  --ih-accent-ink: #fff;    /* button text */
+  --ih-radius: 999px;
+  --ih-border: #d4d4d8;
+  --ih-error: #dc2626;
+}
+invitehook-waitlist::part(button) { text-transform: uppercase; }
+```
+
+Parts:
+
+- `<invitehook-waitlist>`: `form`, `label`, `input`, `button`, `consent`, `invited`, `error`, `success`, `success-title` and `success-text`.
+- `<invitehook-verify>`: `status`, `rank`, `title`, `text`, `share`, `share-link`, `button` and `join-again`.
+
+### In your framework
+
+- **Astro.** Put the element in any `.astro` page and add `<script>import "invitehook/elements";</script>`. Astro bundles it.
+- **Nuxt.**
+  - Add a client plugin: `plugins/invitehook.client.ts` containing `import "invitehook/elements"`.
+  - Tell Vue the tags are custom elements in `nuxt.config.ts`: `vue: { compilerOptions: { isCustomElement: (tag) => tag.startsWith("invitehook-") } }`.
+- **Vue + Vite.** In `vite.config.ts`, pass the same `isCustomElement` to `vue({ template: { compilerOptions: … } })`, then `import "invitehook/elements"` in `main.ts`.
+- **SvelteKit.** In `+page.svelte`, add `onMount(() => import("invitehook/elements"))` and use the tag.
+- **React 19.** `import "invitehook/elements"` in a client component and use the tag, or use the hooks below for full control.
+
 ## React: `invitehook/react`
 
 These hooks work with React 18 and 19 and are SSR-safe. They're marked `"use client"`, so you can use them directly in Next.js.
@@ -244,6 +355,33 @@ const invitehook = createInvitehook({ publishableKey: "pk_…" });
 await runJoin(invitehook, email, (state) => render(state)); // idle → submitting → success | error
 ```
 
+## Vue: `invitehook/vue`
+
+These composables mirror the React hooks, return refs, and are SSR-safe in Nuxt:
+
+```vue
+<script setup lang="ts">
+import { ref } from "vue";
+import { useInviteHook } from "invitehook/vue";
+
+const email = ref("");
+const { join, status, error, submitting } = useInviteHook({
+  publishableKey: useRuntimeConfig().public.invitehookPublishableKey,
+});
+</script>
+
+<template>
+  <p v-if="status === 'success'">You're on the list. Check your inbox to confirm.</p>
+  <form v-else @submit.prevent="join(email)">
+    <input v-model="email" type="email" required />
+    <button :disabled="submitting">Join the waitlist</button>
+    <p v-if="error" role="alert">{{ error.userMessage }}</p>
+  </form>
+</template>
+```
+
+`useConfirmation()` gives you `status`, `entry` (with `rank`, `ref_code` and `share_url`) and `error` for your verify page.
+
 ## Your server: `invitehook/server`
 
 ```ts
@@ -267,6 +405,21 @@ await invitehook.access("vip@example.com", { ref_code: "FOUNDERS" });
 ```
 
 `access()` never sends email and is never rate limited, so it's fine to call it on every login.
+
+### Guard: the login gate for middleware
+
+invitehook doesn't sign anyone in. Your auth provider (Clerk, Auth.js, Lucia, Supabase…) does that. Once it has told you who the person is, `guard()` decides whether they may use your app and, if not, where to send them:
+
+```ts
+const gate = await invitehook.guard(user.email, {
+  waitlistUrl: "/waitlist",        // not on the list
+  waitingUrl: "/waitlist/status",  // on the list, not let in yet
+});
+if (!gate.allowed) redirect(gate.redirectTo!);
+```
+
+- It remembers an `ACCEPTED` answer for 60 seconds (`cacheTtlMs`), so running it on every request costs one API call a minute per person. People still waiting are checked every time, so they get in as soon as you accept them. Deleting an entry through the same client forgets it at once. For deletes made elsewhere, call `invitehook.forgetAccess(email)`, or set `cacheTtlMs: 0`.
+- **Always gate on the server.** A check in the browser is decoration: anyone can skip it.
 
 ### Entries
 
@@ -440,6 +593,121 @@ Every method also takes `{ signal, timeoutMs }` as its last argument.
 
 ## Recipes
 
+### Next.js middleware
+
+```ts
+// middleware.ts
+import { NextResponse, type NextRequest } from "next/server";
+import { Invitehook } from "invitehook/server";
+
+const invitehook = new Invitehook(); // INVITEHOOK_SECRET_KEY
+
+export async function middleware(request: NextRequest) {
+  const email = await getUserEmail(request); // from your auth provider's session
+  if (!email) return NextResponse.redirect(new URL("/sign-in", request.url));
+  const gate = await invitehook.guard(email, { waitlistUrl: "/waitlist", waitingUrl: "/waitlist/status" });
+  if (!gate.allowed) return NextResponse.redirect(new URL(gate.redirectTo ?? "/waitlist", request.url));
+  return NextResponse.next();
+}
+
+export const config = { matcher: ["/app/:path*"] };
+```
+
+### Astro
+
+```ts
+// src/middleware.ts
+import { defineMiddleware } from "astro:middleware";
+import { Invitehook } from "invitehook/server";
+
+export const onRequest = defineMiddleware(async (context, next) => {
+  if (!context.url.pathname.startsWith("/app")) return next();
+  const email = context.locals.user?.email; // set by your auth middleware
+  if (!email) return context.redirect("/sign-in");
+  // On Cloudflare, read the key from the Worker env: import { env } from "cloudflare:workers"
+  const invitehook = new Invitehook({ secretKey: import.meta.env.INVITEHOOK_SECRET_KEY });
+  const gate = await invitehook.guard(email, { waitlistUrl: "/waitlist" });
+  return gate.allowed ? next() : context.redirect(gate.redirectTo ?? "/waitlist");
+});
+```
+
+```ts
+// src/pages/api/invitehook.ts: the webhook endpoint
+import type { APIRoute } from "astro";
+import { webhookHandler } from "invitehook/server";
+
+const handle = webhookHandler({ on: { "entry.accepted": (e) => console.log("let in", e.data.email) } });
+export const POST: APIRoute = ({ request }) => handle(request);
+```
+
+### Nuxt
+
+```ts
+// server/middleware/waitlist.ts
+import { Invitehook } from "invitehook/server";
+
+let invitehook: Invitehook | undefined;
+
+export default defineEventHandler(async (event) => {
+  if (!event.path.startsWith("/app")) return;
+  const email = event.context.user?.email; // set by your auth
+  if (!email) return sendRedirect(event, "/sign-in");
+  invitehook ??= new Invitehook({ secretKey: useRuntimeConfig(event).invitehookSecretKey });
+  const gate = await invitehook.guard(email, { waitlistUrl: "/waitlist" });
+  if (!gate.allowed) return sendRedirect(event, gate.redirectTo ?? "/waitlist");
+});
+```
+
+```ts
+// server/api/invitehook.post.ts: the webhook route
+import { webhookHandler } from "invitehook/server";
+
+const handle = webhookHandler({ on: { "entry.accepted": (e) => console.log("let in", e.data.email) } });
+export default defineEventHandler((event) => handle(toWebRequest(event)));
+```
+
+Put `invitehookSecretKey` (server only) and `public.invitehookPublishableKey` in `runtimeConfig`. Nuxt fills them from `NUXT_INVITEHOOK_SECRET_KEY` and `NUXT_PUBLIC_INVITEHOOK_PUBLISHABLE_KEY`.
+
+### SvelteKit
+
+```ts
+// src/hooks.server.ts
+import { redirect, type Handle } from "@sveltejs/kit";
+import { Invitehook } from "invitehook/server";
+import { INVITEHOOK_SECRET_KEY } from "$env/static/private";
+
+const invitehook = new Invitehook({ secretKey: INVITEHOOK_SECRET_KEY });
+
+export const handle: Handle = async ({ event, resolve }) => {
+  if (event.url.pathname.startsWith("/app")) {
+    const email = event.locals.user?.email;
+    if (!email) redirect(303, "/sign-in");
+    const gate = await invitehook.guard(email, { waitlistUrl: "/waitlist" });
+    if (!gate.allowed) redirect(303, gate.redirectTo ?? "/waitlist");
+  }
+  return resolve(event);
+};
+```
+
+```ts
+// src/routes/api/invitehook/+server.ts
+import { webhookHandler } from "invitehook/server";
+export const POST = ({ request }) => webhookHandler({ on: {} })(request);
+```
+
+### Express
+
+```ts
+import { Invitehook } from "invitehook/server";
+
+const invitehook = new Invitehook();
+
+app.use("/app", async (req, res, next) => {
+  const gate = await invitehook.guard(req.user.email, { waitlistUrl: "/waitlist" });
+  gate.allowed ? next() : res.redirect(gate.redirectTo ?? "/waitlist");
+});
+```
+
 ### Next.js: login gate in a server action
 
 ```ts
@@ -484,7 +752,7 @@ app.post("/hooks/invitehook", (c) =>
   <p id="msg"></p>
 </form>
 <script type="module">
-  import { createInvitehook } from "https://esm.sh/invitehook";
+  import { createInvitehook } from "https://esm.sh/invitehook@0.1.0";
   const invitehook = createInvitehook({ publishableKey: "pk_…" });
   waitlist.onsubmit = async (e) => {
     e.preventDefault();
@@ -509,6 +777,17 @@ for await (const entry of invitehook.entries.all({ status: "VERIFIED" })) {
 }
 await invitehook.settings.update({ access_mode: "open" }); // permanent
 ```
+
+## Using invitehook with an AI coding assistant
+
+This package ships its own instructions for coding agents:
+
+- **`llms.txt`.** It's in the package root (`node_modules/invitehook/llms.txt`) and in this repo. It covers what invitehook does and doesn't do, the key rules, and the code for each stack. Point your assistant at it.
+- **An agent skill.** Install it with `npx skills add invitehook/js-sdk`. Claude Code, Cursor, Codex and other agents then know how to add a waitlist, a verify page, a login gate and webhooks to your app.
+
+Or paste this into your assistant:
+
+> Add a waitlist to this app with invitehook (npm package `invitehook`; read `node_modules/invitehook/llms.txt` first). Use `<invitehook-waitlist>` for the join form and `<invitehook-verify>` on /verify. Gate /app on the server with `invitehook.guard()`, and handle `entry.accepted` webhooks. The publishable key goes to the browser and the secret key stays on the server, in env vars.
 
 ## TypeScript
 
