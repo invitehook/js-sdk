@@ -22,3 +22,4 @@ First release. The same code ships as `invitehook` and `@invitehook/invitehook` 
 - For coding agents: an `llms.txt` ships in the package, and an installable agent skill (`npx skills add invitehook/js-sdk`) lives in `skills/invitehook`.
 - `InvitehookError`, with a stable `code`, `status`, `requestId`, `userMessage` and `retryable`.
 - Types are generated from invitehook's public OpenAPI document.
+- Docs: the full guide is at https://invitehook.com/docs/sdk/, including recipes for Clerk, Auth.js, Supabase and Logto.

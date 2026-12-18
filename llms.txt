@@ -2,7 +2,7 @@
 
 > invitehook is a hosted waitlist API for developers. Your app keeps its own UI and auth; invitehook stores the waitlist, sends confirmation and acceptance emails through your own email provider (Plunk or Resend), ranks the queue, records referrals and bypass/partner codes, gates logins, and posts webhooks. The JavaScript SDK is the npm package `invitehook` (also `@invitehook/invitehook` on npm and `@invitehook/js-sdk` on JSR).
 
-Docs: https://invitehook.com/docs · API reference: https://invitehook.com/docs/reference/ · Console (keys, settings): https://app.invitehook.com
+Docs: https://invitehook.com/docs · SDK guide: https://invitehook.com/docs/sdk/ (auth providers incl. Clerk, Auth.js, Supabase, Logto: /docs/sdk/auth-providers/) · API reference: https://invitehook.com/docs/reference/ · Console (keys, settings): https://app.invitehook.com
 
 ## When it fits
 
@@ -12,7 +12,7 @@ Docs: https://invitehook.com/docs · API reference: https://invitehook.com/docs/
 
 ## What it does not do
 
-- It is not authentication. Sign-in stays with the app's auth provider (Clerk, Auth.js, Supabase, Lucia…). invitehook answers "may this signed-in email use the app yet?".
+- It is not authentication. Sign-in stays with the app's auth provider (Clerk, Auth.js, Supabase, Logto…). invitehook answers "may this signed-in email use the app yet?".
 - It sends no email until the project connects Plunk or Resend in the console. A new project takes joins with email verification off.
 - It does not host a waitlist page. The app shows the form, using the SDK's components or its own markup.
 

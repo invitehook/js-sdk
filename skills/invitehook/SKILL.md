@@ -7,7 +7,7 @@ description: Add a waitlist, early access or invite-only signup to a web app wit
 
 invitehook is a hosted waitlist API. The app keeps its UI and its auth provider; invitehook stores the list, emails through the project's own Plunk or Resend account, ranks the queue, records referrals and codes, answers "may this user in?" at login, and posts webhooks. The SDK is `invitehook` on npm.
 
-It is not an auth provider: keep the app's sign-in (Clerk, Auth.js, Supabase…) and gate after it.
+It is not an auth provider: keep the app's sign-in (Clerk, Auth.js, Supabase, Logto…) and gate after it.
 
 ## Before writing code
 
@@ -55,4 +55,4 @@ Per-framework code: `references/frameworks.md`. Server admin calls (accept, code
 3. Connect Plunk or Resend in Settings → Email and install the templates before turning on email verification (until then joins are confirmed without email).
 4. On launch day, `access_mode: "open"` lets everyone in; it is permanent.
 
-Full docs: https://invitehook.com/docs
+Full docs: https://invitehook.com/docs/sdk/ (getting the verified email from Clerk, Auth.js, Supabase or Logto: https://invitehook.com/docs/sdk/auth-providers/)

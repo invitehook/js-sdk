@@ -59,11 +59,15 @@ Source uses `.js` import specifiers. tsc (NodeNext) needs them, and JSR resolves
 
 `isBrowser()` in `core.ts` treats `navigator.userAgent === "Cloudflare-Workers"` as a server, because Workers with a compatibility date before 2024-03-04 still define a stub `importScripts`.
 
-README code samples are typechecked by hand against `dist/` types (no harness in the repo yet); keep `llms.txt` and `skills/invitehook/references/` in step with them.
+Code samples (README, devdocs SDK pages) are typechecked by hand against `dist/` types (no harness in the repo yet); keep `llms.txt` and `skills/invitehook/references/` in step with them.
 
 Browser constraint: the API's CORS allows only `Authorization`, `Content-Type` and `Origin` on `/v1/public/*`, so the browser client must not add headers (the `user-agent` header is server-only).
 
 Every entry point is wired in six places: `exports` in both `package.json`s, a re-export file in `packages/scoped/src/<entry>/index.ts`, the entry list in `packages/scoped/test/index.test.js`, `exports` (and `imports` for a peer) in `jsr.json`, and this file.
+
+## Docs
+
+`README.md` is the npm/JSR landing page (about 150 lines): what it is, a quick start, the entry points, links. The full guide is the "JavaScript SDK" section of invitehook.com/docs, in the sibling repo at `../invitehook/devdocs/src/content/docs/sdk/`. An API change updates those pages, `llms.txt` and `skills/invitehook/` together.
 
 ## For agents
 
