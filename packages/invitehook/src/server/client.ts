@@ -69,6 +69,30 @@ export type AccessResult = AccessResponse & { allowed: boolean };
 /** What `access()` takes besides the email. */
 export type AccessOptions = Omit<AccessRequest, "email"> & RequestOptions;
 
+/** Where `guard()` sends people who may not in yet. Unset ones fall back as listed. */
+export interface GuardOptions extends RequestOptions {
+  /** No entry (`UNLISTED`): your waitlist page. */
+  waitlistUrl?: string;
+  /** On the list but not let in (`VERIFIED`, `PENDING_VERIFY`). Default: `waitlistUrl`. */
+  waitingUrl?: string;
+  /** `REJECTED`. Default: `waitingUrl`, then `waitlistUrl`. */
+  rejectedUrl?: string;
+  /** A code the person typed at login; a bypass code lets them in. */
+  ref_code?: string;
+  /**
+   * How long an `ACCEPTED` answer is remembered in this process, in ms, so a guard that runs on
+   * every request doesn't call the API every time. Default 60 000; 0 turns it off. Only
+   * `ACCEPTED` is cached: someone still waiting is checked again on their next request.
+   */
+  cacheTtlMs?: number;
+}
+
+/** `guard()`'s answer: `access()` plus where to send someone who may not in. */
+export type GuardResult = AccessResult & {
+  /** Null when allowed; otherwise the URL from the options for their status (null if unset). */
+  redirectTo: string | null;
+};
+
 /** An entry named by its id, or by its email address. */
 export type EntryRef = string | { email: string };
 
@@ -374,6 +398,8 @@ export class Invitehook {
   readonly email: Email;
   readonly webhooks: Webhooks;
   readonly #cfg: TransportConfig;
+  /** guard()'s memory of ACCEPTED answers: normalized email -> expiry time. */
+  readonly #accepted: Map<string, number> = new Map();
 
   constructor(options: ServerOptions | string = {}) {
     const opts: ServerOptions = typeof options === "string" ? { secretKey: options } : options;
@@ -432,6 +458,44 @@ export class Invitehook {
       options: { signal, timeoutMs },
     });
     return { ...result, allowed: result.status === "ACCEPTED" };
+  }
+
+  /**
+   * The login gate for middleware: may this signed-in person use your app, and if not, where do
+   * they go? Run it on the server, after your auth provider has told you who they are. A gate
+   * in the browser is decoration: anyone can skip it.
+   *
+   * ```ts
+   * const gate = await invitehook.guard(user.email, { waitlistUrl: "/waitlist" });
+   * if (!gate.allowed) return Response.redirect(new URL(gate.redirectTo!, request.url));
+   * ```
+   */
+  async guard(email: string, options: GuardOptions = {}): Promise<GuardResult> {
+    const { waitlistUrl, waitingUrl, rejectedUrl, cacheTtlMs = 60_000, ref_code, signal, timeoutMs } = options;
+    const key = email.trim().toLowerCase();
+    const now = Date.now();
+    const cached = cacheTtlMs > 0 && !ref_code ? this.#accepted.get(key) : undefined;
+    let result: AccessResult;
+    if (cached !== undefined && cached > now) {
+      result = { status: "ACCEPTED", allowed: true };
+    } else {
+      result = await this.access(email, { ref_code, signal, timeoutMs });
+      if (result.allowed && cacheTtlMs > 0) {
+        if (this.#accepted.size >= 10_000) this.#accepted.clear();
+        this.#accepted.set(key, now + cacheTtlMs);
+      } else {
+        this.#accepted.delete(key);
+      }
+    }
+    const waiting = waitingUrl ?? waitlistUrl;
+    const redirectTo = result.allowed
+      ? null
+      : result.status === "UNLISTED"
+        ? waitlistUrl ?? null
+        : result.status === "REJECTED"
+          ? rejectedUrl ?? waiting ?? null
+          : waiting ?? null;
+    return { ...result, redirectTo };
   }
 
   /** Puts someone on the list from your server (a server action, an import, a signup hook). */

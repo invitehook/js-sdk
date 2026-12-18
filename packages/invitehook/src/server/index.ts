@@ -18,6 +18,8 @@ export {
   Email,
   Entries,
   type EntryRef,
+  type GuardOptions,
+  type GuardResult,
   Invitehook,
   Partners,
   type ServerOptions,

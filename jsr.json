@@ -5,10 +5,13 @@
   "exports": {
     ".": "./packages/invitehook/src/index.ts",
     "./server": "./packages/invitehook/src/server/index.ts",
-    "./react": "./packages/invitehook/src/react/index.ts"
+    "./react": "./packages/invitehook/src/react/index.ts",
+    "./elements": "./packages/invitehook/src/elements/index.ts",
+    "./vue": "./packages/invitehook/src/vue/index.ts"
   },
   "imports": {
-    "react": "npm:react@^19.0.0"
+    "react": "npm:react@^19.0.0",
+    "vue": "npm:vue@^3.5.0"
   },
   "publish": {
     "include": [

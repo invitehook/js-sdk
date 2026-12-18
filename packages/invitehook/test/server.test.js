@@ -230,3 +230,34 @@ test("entries.export stops mid-stream when the signal aborts", async () => {
   }, (e) => e.name === "AbortError");
   assert.equal(seen.length, 3);
 });
+
+test("guard: allowed, redirects per status, and caching of ACCEPTED only", async () => {
+  const fetch = mockFetch(
+    { body: { status: "ACCEPTED" } },
+    { body: { status: "UNLISTED" } },
+    { body: { status: "VERIFIED", rank: 3 } },
+    { body: { status: "REJECTED" } },
+    { body: { status: "PENDING_VERIFY" } },
+  );
+  const ih = new Invitehook({ secretKey: sk, fetch });
+  const urls = { waitlistUrl: "/waitlist", waitingUrl: "/waiting" };
+  assert.deepEqual(await ih.guard("Ada@x.io", urls), { status: "ACCEPTED", allowed: true, redirectTo: null });
+  // Cached: no second request, whatever the case or spaces.
+  assert.equal((await ih.guard(" ada@x.io ", urls)).allowed, true);
+  assert.equal(fetch.calls.length, 1);
+  assert.equal((await ih.guard("new@x.io", urls)).redirectTo, "/waitlist");
+  const waiting = await ih.guard("w@x.io", urls);
+  assert.equal(waiting.redirectTo, "/waiting");
+  assert.equal(waiting.rank, 3);
+  assert.equal((await ih.guard("r@x.io", { waitlistUrl: "/waitlist" })).redirectTo, "/waitlist");
+  assert.equal((await ih.guard("p@x.io", {})).redirectTo, null);
+  assert.equal(fetch.calls.length, 5);
+});
+
+test("guard with cacheTtlMs: 0 asks every time", async () => {
+  const fetch = mockFetch({ body: { status: "ACCEPTED" } });
+  const ih = new Invitehook({ secretKey: sk, fetch });
+  await ih.guard("a@x.io", { cacheTtlMs: 0 });
+  await ih.guard("a@x.io", { cacheTtlMs: 0 });
+  assert.equal(fetch.calls.length, 2);
+});

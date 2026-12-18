@@ -4,20 +4,28 @@
   "description": "The official JavaScript SDK for invitehook: a waitlist API with referrals, bypass codes, partner links and webhooks. One package for your site, your server and React.",
   "license": "MIT",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/elements/index.js"
+  ],
   "homepage": "https://invitehook.com/docs",
   "keywords": [
-    "invitehook",
-    "waitlist",
-    "early-access",
-    "referral",
-    "invite",
+    "astro",
     "beta",
+    "cloudflare-workers",
+    "custom-elements",
+    "early-access",
+    "invite",
+    "invitehook",
     "launch",
-    "webhooks",
-    "react",
     "nextjs",
-    "cloudflare-workers"
+    "nuxt",
+    "react",
+    "referral",
+    "svelte",
+    "vue",
+    "waitlist",
+    "web-components",
+    "webhooks"
   ],
   "engines": {
     "node": ">=20"
@@ -37,6 +45,14 @@
       "types": "./dist/react/index.d.ts",
       "default": "./dist/react/index.js"
     },
+    "./elements": {
+      "types": "./dist/elements/index.d.ts",
+      "default": "./dist/elements/index.js"
+    },
+    "./vue": {
+      "types": "./dist/vue/index.d.ts",
+      "default": "./dist/vue/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -45,10 +61,14 @@
     "LICENSE"
   ],
   "peerDependencies": {
-    "react": ">=18"
+    "react": ">=18",
+    "vue": ">=3.3"
   },
   "peerDependenciesMeta": {
     "react": {
+      "optional": true
+    },
+    "vue": {
       "optional": true
     }
   },
