@@ -1,5 +1,5 @@
 {
-  "name": "@invitehook/js-sdk",
+  "name": "@invitehook/invitehook",
   "version": "0.0.0-dev",
   "license": "MIT",
   "exports": {

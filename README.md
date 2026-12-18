@@ -5,7 +5,7 @@ The official JavaScript SDK for [invitehook](https://invitehook.com), a hosted w
 People leave their email on your landing page, confirm it, and see their place in line. When you're ready, you let them into your app, a few at a time or everyone at once. invitehook stores the list, sends the emails through your own email provider, counts referrals, and tells your server who may sign in. This package is the code for the places that talk to it: your landing page, your app's login, and (optionally) a webhook.
 
 [![npm](https://img.shields.io/npm/v/invitehook)](https://www.npmjs.com/package/invitehook)
-[![JSR](https://jsr.io/badges/@invitehook/js-sdk)](https://jsr.io/@invitehook/js-sdk)
+[![JSR](https://jsr.io/badges/@invitehook/invitehook)](https://jsr.io/@invitehook/invitehook)
 [![license](https://img.shields.io/npm/l/invitehook)](./LICENSE)
 
 ```bash
@@ -118,7 +118,7 @@ Deploy it, then in **Settings → Webhooks** set the URL (`https://example.com/a
 
 No runtime dependencies. It's built on `fetch` and runs in browsers, Node 20+, Bun, Deno and Cloudflare Workers. The browser client is about 3 KB gzipped and the components about 7 KB. Every request, response and webhook type is generated from invitehook's OpenAPI document.
 
-`invitehook` and `@invitehook/invitehook` on npm are the same package. With Deno: `deno add jsr:@invitehook/js-sdk`, then import from `@invitehook/js-sdk`, `@invitehook/js-sdk/server` and so on.
+`invitehook` and `@invitehook/invitehook` on npm are the same package, and JSR has it as `@invitehook/invitehook` too. With Deno: `deno add jsr:@invitehook/invitehook`, then import from `@invitehook/invitehook`, `@invitehook/invitehook/server` and so on.
 
 ## Documentation
 

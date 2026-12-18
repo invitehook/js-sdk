@@ -5,7 +5,7 @@ name: Release
 #      `## Fixes`… headers, see .github/pull_request_template.md), counted from the last tag;
 #   2. stamp that version into the files that ship, build and test;
 #   3. stage `invitehook` and `@invitehook/invitehook` on npm (live once a maintainer approves
-#      them on npmjs.com, with 2FA), publish `@invitehook/js-sdk` to JSR;
+#      them on npmjs.com, with 2FA), publish `@invitehook/invitehook` to JSR;
 #   4. tag X.Y.Z and create the GitHub release with notes from those PRs.
 # Red anywhere tags nothing, so the next green run releases every PR since the last tag.
 # Re-running is safe: a version already staged or published is skipped.
@@ -15,7 +15,7 @@ name: Release
 #   - npmjs.com → each package → Settings → Trusted publisher → GitHub Actions:
 #     invitehook / js-sdk, workflow release.yml, environment release, and "Allow npm publish"
 #     left unticked (staged publishing only);
-#   - jsr.io → @invitehook/js-sdk → Settings → link the GitHub repository invitehook/js-sdk.
+#   - jsr.io → @invitehook/invitehook → Settings → link the GitHub repository invitehook/js-sdk.
 on:
   push:
     branches: [main]
@@ -134,8 +134,8 @@ jobs:
         env:
           VERSION: ${{ steps.plan.outputs.version }}
         run: |
-          if curl -fsS "https://jsr.io/@invitehook/js-sdk/meta.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.exit(JSON.parse(s).versions?.[process.argv[1]]?0:1))' "$VERSION"; then
-            echo "@invitehook/js-sdk@$VERSION is already on JSR: skipped"
+          if curl -fsS "https://jsr.io/@invitehook/invitehook/meta.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.exit(JSON.parse(s).versions?.[process.argv[1]]?0:1))' "$VERSION"; then
+            echo "@invitehook/invitehook@$VERSION is already on JSR: skipped"
           else
             pnpm dlx jsr@0.16.1 publish --allow-dirty
           fi

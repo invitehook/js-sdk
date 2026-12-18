@@ -19,7 +19,7 @@ cd packages/invitehook && node --test test/server.test.js   # single test file
 
 pnpm publish:check                    # dry-run both registries (bypasses the clean-tree checks)
 pnpm publish:npm                      # pnpm -r publish -> both npm packages
-pnpm publish:jsr                      # pnpm dlx jsr publish -> @invitehook/js-sdk
+pnpm publish:jsr                      # pnpm dlx jsr publish -> @invitehook/invitehook
 pnpm publish:all                      # npm, then jsr (fallback: releases go through the tag workflow)
 ```
 
@@ -37,7 +37,7 @@ It ships to three registries:
 
 - npm `invitehook`: `packages/invitehook`, the only real source.
 - npm `@invitehook/invitehook`: `packages/scoped`, a thin re-export of `invitehook` (`workspace:*`, which `pnpm publish` rewrites to the exact version). Its test checks that the export lists match. Never add code there.
-- JSR `@invitehook/js-sdk`: `jsr.json` at the root exports the five entry points (`packages/invitehook/src/{index,server/index,react/index,vue/index,elements/index}.ts`) directly, with no build. `publish.include` keeps the tarball to `packages/invitehook/src` plus jsr.json, README, LICENSE and llms.txt; without it JSR would sweep in the whole monorepo. `imports` maps `react` to `npm:react@^19.0.0` and `vue` to `npm:vue@^3.5.0`: JSR rejects open ranges such as `>=18`.
+- JSR `@invitehook/invitehook`: `jsr.json` at the root exports the five entry points (`packages/invitehook/src/{index,server/index,react/index,vue/index,elements/index}.ts`) directly, with no build. `publish.include` keeps the tarball to `packages/invitehook/src` plus jsr.json, README, LICENSE and llms.txt; without it JSR would sweep in the whole monorepo. `imports` maps `react` to `npm:react@^19.0.0` and `vue` to `npm:vue@^3.5.0`: JSR rejects open ranges such as `>=18`.
 
 Entry points in `packages/invitehook/src`:
 
