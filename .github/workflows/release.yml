@@ -1,0 +1,205 @@
+name: Release
+
+# A merge to main that changes what ships releases it, as in the invitehook repo:
+#   1. plan: the version comes from the merged PRs' descriptions (their `## New Feature`,
+#      `## Fixes`… headers, see .github/pull_request_template.md), counted from the last tag;
+#   2. stamp that version into the files that ship, build and test;
+#   3. tag X.Y.Z on the commit being released, before anything is published;
+#   4. stage `invitehook` and `@invitehook/invitehook` on npm (live once a maintainer approves
+#      them on npmjs.com, with 2FA), publish `@invitehook/invitehook` to JSR;
+#   5. create the GitHub release with notes from those PRs.
+# Red before the tag tags nothing, so the next green run releases every PR since the last tag.
+# Once a commit is tagged, every package of that version comes from it: re-run that run (it
+# checks out the same commit) and it resumes, skipping what is already staged or published.
+# A run on a commit that is already fully released does nothing.
+#
+# No stored tokens: npm and JSR trust this workflow through GitHub's OIDC token (npm trusted
+# publishing, which also adds provenance). One-time setup, outside this repo:
+#   - npmjs.com → each package → Settings → Trusted publisher → GitHub Actions:
+#     invitehook / js-sdk, workflow release.yml, environment release, and "Allow npm publish"
+#     left unticked (staged publishing only);
+#   - jsr.io → @invitehook/invitehook → Settings → link the GitHub repository invitehook/js-sdk.
+on:
+  push:
+    branches: [main]
+    # Only what ships. A merge of tests, CI or the agent skill (installed from GitHub, not npm)
+    # starts no run; the next release includes it.
+    paths:
+      - "packages/invitehook/src/**"
+      - "packages/invitehook/package.json"
+      - "packages/invitehook/tsconfig.json"
+      - "packages/scoped/src/**"
+      - "packages/scoped/package.json"
+      - "README.md"
+      - "llms.txt"
+      - "LICENSE"
+      - "jsr.json"
+  workflow_dispatch:
+
+# One release at a time, in order, never cancelled.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 20
+    permissions:
+      contents: write # the tag and the GitHub release
+      id-token: write # npm trusted publishing and provenance, JSR
+      pull-requests: read # the plan reads each merged PR's description
+    steps:
+      # The commit that started the run, with tags. A re-run checks out the same commit, so a
+      # release that failed half way resumes from the revision it tagged, never a newer one.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+
+      - id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          node scripts/release.mjs plan "$RUNNER_TEMP/release" | tee -a "$GITHUB_OUTPUT"
+      - name: Summary
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          PREVIOUS: ${{ steps.plan.outputs.previous }}
+          RANGE: ${{ steps.plan.outputs.range }}
+          MISSING: ${{ steps.plan.outputs.missing }}
+        run: |
+          {
+            echo "### Release $VERSION"
+            echo "From ${PREVIOUS:-nothing (first release)}, PRs ${RANGE:-none}."
+            [ -z "$MISSING" ] || echo "No version header, counted as a patch: $MISSING"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stamp the version
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: node scripts/release.mjs stamp "$VERSION"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test
+
+      # Before tagging: nothing may carry this version yet. Then everything published under the
+      # tag comes from this workflow on the tagged commit, which is what lets a resumed run skip
+      # what it finds there.
+      - name: The version is new
+        if: steps.plan.outputs.resume != 'true'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        # `published` fails when a registry can't answer, so a lookup that didn't work stops the
+        # run here, before the tag, rather than read as "not there".
+        run: |
+          for spec in npm:invitehook npm:@invitehook/invitehook jsr:@invitehook/invitehook; do
+            registry=${spec%%:*}
+            name=${spec#*:}
+            found=$(node scripts/release.mjs published "$registry" "$name" "$VERSION")
+            if [ "$found" != "no" ]; then
+              echo "::error::$name@$VERSION is already on $registry, from outside this release: nothing tagged or published"
+              exit 1
+            fi
+          done
+
+      - name: Tag
+        if: steps.plan.outputs.resume != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          SHA: ${{ steps.sha.outputs.sha }}
+        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$VERSION" -f sha="$SHA" >/dev/null
+
+      # Staged publishing: the workflow uploads each version, and it goes live only when a
+      # maintainer approves it on npmjs.com (or `npm stage approve <id>`), with 2FA. The trust
+      # relationship allows `npm stage publish` and not `npm publish`, so this workflow can never
+      # put a version in front of users on its own.
+      - name: Stage on npm
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          RESUME: ${{ steps.plan.outputs.resume }}
+          SHA: ${{ steps.sha.outputs.sha }}
+        run: |
+          set -o pipefail
+          # npm stage arrived in npm 11; pinned to a version known to have it.
+          npm install -g npm@11.21.3
+          mkdir -p "$RUNNER_TEMP/pack"
+          # invitehook first: approve it first, as the scoped package depends on it at this version.
+          for dir in packages/invitehook packages/scoped; do
+            name=$(node -p "require('./$dir/package.json').name")
+            found=$(node scripts/release.mjs published npm "$name" "$VERSION")
+            if [ "$found" = "yes" ]; then
+              # Only a resumed release may find its version there: then it came from this commit.
+              if [ "$RESUME" != "true" ]; then
+                echo "::error::$name@$VERSION is on npm but was not released from this commit"
+                exit 1
+              fi
+              echo "$name@$VERSION is already published: skipped"
+              continue
+            fi
+            # pnpm pack rewrites workspace:* to the exact version.
+            tarball=$(cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/pack" | tail -n 1)
+            # The approver compares this with the stage on npmjs.com before approving it.
+            echo "- \`$name@$VERSION\` tarball shasum \`$(sha1sum "$tarball" | cut -d' ' -f1)\`" >> "$RUNNER_TEMP/shasums.md"
+            if ! npm stage publish "$tarball" --access public 2>&1 | tee "$RUNNER_TEMP/stage.log"; then
+              # A resumed release finds the version staged already: the short-lived token can't
+              # list stages, so tell that apart by the registry's answer.
+              if [ "$RESUME" = "true" ] && grep -qiE "already (exists|staged)|EPUBLISHCONFLICT|cannot publish over|previously published" "$RUNNER_TEMP/stage.log"; then
+                echo "$name@$VERSION is already staged: skipped"
+                continue
+              fi
+              exit 1
+            fi
+          done
+          {
+            echo "### npm: approve to publish"
+            echo "\`invitehook@$VERSION\` and \`@invitehook/invitehook@$VERSION\` are staged. Approve them on npmjs.com (each package's page, or \`npm stage list invitehook\` then \`npm stage approve <id>\`), \`invitehook\` first."
+            echo "Before approving, check that each stage's provenance names commit \`$SHA\` (this run's). The workflow can't list stages, so a stage made elsewhere under this version would look the same to it. Where npm shows no provenance for a stage, match its shasum against this run's instead:"
+            cat "$RUNNER_TEMP/shasums.md" 2>/dev/null || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish to JSR
+        # --allow-dirty: the stamped version files are the only change.
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          RESUME: ${{ steps.plan.outputs.resume }}
+        run: |
+          found=$(node scripts/release.mjs published jsr @invitehook/invitehook "$VERSION")
+          if [ "$found" = "yes" ]; then
+            if [ "$RESUME" != "true" ]; then
+              echo "::error::@invitehook/invitehook@$VERSION is on JSR but was not released from this commit"
+              exit 1
+            fi
+            echo "@invitehook/invitehook@$VERSION is already on JSR: skipped"
+          else
+            pnpm dlx jsr@0.16.1 publish --allow-dirty
+          fi
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          SHA: ${{ steps.sha.outputs.sha }}
+        run: |
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $VERSION exists: skipped"
+            exit 0
+          fi
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SHA" \
+            --title "$VERSION" --notes-file "$RUNNER_TEMP/release/notes.md"

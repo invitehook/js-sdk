@@ -1,0 +1,44 @@
+# Version holds live here, each with its reason. Every other upgrade is gated by CI:
+# a PR that breaks the build, a test or the publish dry run goes red.
+version: 2
+updates:
+  # One entry at the root covers the pnpm workspace (packages/invitehook, packages/scoped)
+  # through pnpm-workspace.yaml and pnpm-lock.yaml. The SDK has no runtime dependencies, so
+  # these are dev tools only (typescript, openapi-typescript, react types for the hooks).
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    # Two groups because a group applies to one kind of update: `minor-and-patch` batches the
+    # weekly version updates; `security` batches the fixes Dependabot opens for advisories, which
+    # skip the cooldown and would otherwise arrive as one PR per package.
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        update-types:
+          - minor
+          - patch
+      security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  # The workflows pin every action to a commit SHA; this keeps the pins moving.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        update-types:
+          - minor
+          - patch
+      security:
+        applies-to: security-updates
+        patterns:
+          - "*"
