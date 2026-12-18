@@ -4,15 +4,17 @@ name: Release
 #   1. plan: the version comes from the merged PRs' descriptions (their `## New Feature`,
 #      `## Fixes`… headers, see .github/pull_request_template.md), counted from the last tag;
 #   2. stamp that version into the files that ship, build and test;
-#   3. publish `invitehook` and `@invitehook/invitehook` to npm, `@invitehook/js-sdk` to JSR;
+#   3. stage `invitehook` and `@invitehook/invitehook` on npm (live once a maintainer approves
+#      them on npmjs.com, with 2FA), publish `@invitehook/js-sdk` to JSR;
 #   4. tag X.Y.Z and create the GitHub release with notes from those PRs.
 # Red anywhere tags nothing, so the next green run releases every PR since the last tag.
-# Re-running is safe: a version already on a registry is skipped.
+# Re-running is safe: a version already staged or published is skipped.
 #
 # No stored tokens: npm and JSR trust this workflow through GitHub's OIDC token (npm trusted
 # publishing, which also adds provenance). One-time setup, outside this repo:
-#   - npmjs.com → each package → Settings → Trusted publishing → GitHub Actions:
-#     repository invitehook/js-sdk, workflow release.yml, environment release;
+#   - npmjs.com → each package → Settings → Trusted publisher → GitHub Actions:
+#     invitehook / js-sdk, workflow release.yml, environment release, and "Allow npm publish"
+#     left unticked (staged publishing only);
 #   - jsr.io → @invitehook/js-sdk → Settings → link the GitHub repository invitehook/js-sdk.
 on:
   push:
@@ -91,24 +93,41 @@ jobs:
       - run: pnpm build
       - run: pnpm test
 
-      - name: Publish to npm
+      # Staged publishing: the workflow uploads each version, and it goes live only when a
+      # maintainer approves it on npmjs.com (or `npm stage approve <id>`), with 2FA. The trust
+      # relationship allows `npm stage publish` and not `npm publish`, so this workflow can never
+      # put a version in front of users on its own.
+      - name: Stage on npm
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
         run: |
-          # Trusted publishing needs npm 11.5.1 or later; Node 24 ships it.
-          node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); process.exit(a>11||(a==11&&(b>5||(b==5&&c>=1)))?0:1)' "$(npm --version)" \
-            || { echo "::error::npm $(npm --version) is too old for trusted publishing"; exit 1; }
+          set -o pipefail
+          # npm stage arrived in npm 11; pinned to a version known to have it.
+          npm install -g npm@11.21.3
           mkdir -p "$RUNNER_TEMP/pack"
-          # invitehook first: the scoped package depends on it at this exact version.
+          # invitehook first: approve it first, as the scoped package depends on it at this version.
           for dir in packages/invitehook packages/scoped; do
             name=$(node -p "require('./$dir/package.json').name")
-            version=$(node -p "require('./$dir/package.json').version")
-            if npm view "$name@$version" version >/dev/null 2>&1; then
-              echo "$name@$version is already on npm: skipped"
+            if npm view "$name@$VERSION" version >/dev/null 2>&1; then
+              echo "$name@$VERSION is already published: skipped"
               continue
             fi
-            # pnpm pack rewrites workspace:* to the exact version; npm publish does the OIDC exchange.
+            # pnpm pack rewrites workspace:* to the exact version.
             tarball=$(cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/pack" | tail -n 1)
-            npm publish "$tarball" --access public
+            if ! npm stage publish "$tarball" --access public 2>&1 | tee "$RUNNER_TEMP/stage.log"; then
+              # A re-run finds the version staged already: the short-lived token can't list stages,
+              # so tell that apart by the registry's answer.
+              if grep -qiE "already (exists|staged)|EPUBLISHCONFLICT|cannot publish over" "$RUNNER_TEMP/stage.log"; then
+                echo "$name@$VERSION is already staged: skipped"
+                continue
+              fi
+              exit 1
+            fi
           done
+          {
+            echo "### npm: approve to publish"
+            echo "\`invitehook@$VERSION\` and \`@invitehook/invitehook@$VERSION\` are staged. Approve them on npmjs.com (each package's page, or \`npm stage list invitehook\` then \`npm stage approve <id>\`), \`invitehook\` first."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish to JSR
         # --allow-dirty: the stamped version files are the only change.
