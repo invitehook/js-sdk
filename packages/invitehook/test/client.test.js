@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createInvitehook, InvitehookError, isInvitehookError, shareLink, refFromUrl, tokenFromUrl, VERSION } from "../dist/index.js";
+import { createInvitehook, InvitehookError, isInvitehookError, shareLink, refFromUrl, tokenFromUrl, VERSION, rememberRef, forgetRef, storedRef } from "../dist/index.js";
 import { asBrowser, mockFetch } from "./helpers.js";
 import { readFileSync } from "node:fs";
 
@@ -246,4 +246,26 @@ test("a Cloudflare Worker with a stub importScripts is not a browser", async () 
     delete globalThis.importScripts;
     if (saved) Object.defineProperty(globalThis, "navigator", saved); else delete globalThis.navigator;
   }
+});
+
+test("first touch: a later ?ref= link keeps the code already remembered", async () => {
+  await asBrowser(async (store) => {
+    globalThis.location = new URL("https://example.com/?ref=FIRST");
+    assert.equal(rememberRef(undefined, 1000), "FIRST");
+    globalThis.location = new URL("https://example.com/?ref=SECOND");
+    assert.equal(rememberRef(undefined, 2000), "FIRST");
+    globalThis.location = new URL("https://example.com/?ref=FIRST");
+    rememberRef(undefined, 3000);
+    assert.equal(JSON.parse(store.get("invitehook:ref")).at, 1000); // same code: timestamp kept
+  }, "https://example.com/");
+});
+
+test("dropping a refused code keeps a different code another tab stored meanwhile", async () => {
+  await asBrowser(async (store) => {
+    store.set("invitehook:ref", JSON.stringify({ code: "NEWER", at: Date.now() }));
+    forgetRef("OLD");
+    assert.equal(storedRef(), "NEWER");
+    forgetRef("newer");
+    assert.equal(storedRef(), null);
+  });
 });

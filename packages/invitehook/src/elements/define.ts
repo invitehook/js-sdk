@@ -137,7 +137,15 @@ export function defineInvitehookElements(options: DefineOptions = {}): void {
     }
 
     disconnectedCallback(): void {
+      this.#cancel();
+    }
+
+    /** Drops a submission in flight; its answer is ignored (the aborted-signal check below). */
+    #cancel(): void {
       this.#controller?.abort();
+      this.#controller = null;
+      if (this.#button) this.#button.disabled = false;
+      this.removeAttribute("aria-busy");
     }
 
     static get observedAttributes(): string[] {
@@ -270,6 +278,7 @@ export function defineInvitehookElements(options: DefineOptions = {}): void {
 
     /** Shows the empty form again. */
     reset(): void {
+      this.#cancel();
       this.#form.reset();
       this.#form.hidden = false;
       this.#done.hidden = true;

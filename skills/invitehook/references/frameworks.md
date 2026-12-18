@@ -68,7 +68,7 @@ Gate in `src/middleware.ts` with `defineMiddleware` and `context.redirect(gate.r
 ## Nuxt
 
 - `plugins/invitehook.client.ts`: `import "invitehook/elements"; export default defineNuxtPlugin(() => {});`
-- `nuxt.config.ts`: `vue: { compilerOptions: { isCustomElement: (tag) => tag.startsWith("invitehook-") } }` and `runtimeConfig: { invitehookSecretKey: "", public: { invitehookPublishableKey: "" } }`.
+- `nuxt.config.ts`: `vue: { compilerOptions: { isCustomElement: (tag) => tag.startsWith("invitehook-") } }` and `runtimeConfig: { invitehookSecretKey: "", invitehookWebhookSecret: "", public: { invitehookPublishableKey: "" } }`. Nuxt fills them from `NUXT_INVITEHOOK_SECRET_KEY`, `NUXT_INVITEHOOK_WEBHOOK_SECRET` and `NUXT_PUBLIC_INVITEHOOK_PUBLISHABLE_KEY`; an undeclared key reads as undefined.
 - Template: `<invitehook-waitlist :publishable-key="$config.public.invitehookPublishableKey" />`.
 - Own markup: `useInvitehook` / `useConfirmation` from `invitehook/vue`.
 - Gate: `server/middleware/waitlist.ts` with `new Invitehook({ secretKey: useRuntimeConfig(event).invitehookSecretKey })` and `sendRedirect(event, gate.redirectTo ?? "/waitlist")`, client created once (`invitehook ??= …`).

@@ -66,7 +66,7 @@ It confirms the address from the link's `?token=`, then shows "You're 12th in li
 On your server, after your auth provider has signed the person in. In Next.js:
 
 ```ts
-// proxy.ts (middleware.ts before Next.js 16)
+// proxy.ts. Before Next.js 16: middleware.ts, with the function named middleware
 import { NextResponse, type NextRequest } from "next/server";
 import { Invitehook } from "invitehook/server";
 

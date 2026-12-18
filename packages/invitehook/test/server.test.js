@@ -298,3 +298,98 @@ test("guard sends UNLISTED to waitingUrl when it is the only url", async () => {
   const ih = new Invitehook({ secretKey: sk, fetch: mockFetch({ body: { status: "UNLISTED" } }) });
   assert.equal((await ih.guard("a@x.io", { waitingUrl: "/wait" })).redirectTo, "/wait");
 });
+
+test("a bare 503 (a proxy, maintenance) is retried; only the API's misconfigured is not", async () => {
+  const fetch = mockFetch(
+    { status: 503, body: "<html>Service Unavailable</html>", headers: { "content-type": "text/html" } },
+    { body: { status: "UNLISTED" } },
+  );
+  const ih = new Invitehook({ secretKey: sk, fetch });
+  assert.equal((await ih.access("a@b.co")).status, "UNLISTED");
+  assert.equal(fetch.calls.length, 2);
+  const f2 = mockFetch({ status: 503, body: "" });
+  await assert.rejects(
+    new Invitehook({ secretKey: sk, fetch: f2, maxRetries: 0 }).entries.get("e1"),
+    (e) => e.code === "internal" && e.retryable,
+  );
+});
+
+test("the timeout covers a body that stalls after the headers, and the call is retried", async () => {
+  const stalled = () => new Response(new ReadableStream({ pull: () => new Promise(() => {}) }), { status: 200 });
+  const fetch = mockFetch(stalled, { body: { status: "ACCEPTED" } });
+  const ih = new Invitehook({ secretKey: sk, fetch, timeoutMs: 30 });
+  assert.equal((await ih.access("a@b.co")).status, "ACCEPTED");
+  assert.equal(fetch.calls.length, 2);
+  const f2 = mockFetch(stalled);
+  await assert.rejects(
+    new Invitehook({ secretKey: sk, fetch: f2, timeoutMs: 30, maxRetries: 0 }).access("a@b.co"),
+    (e) => e.code === "timeout",
+  );
+});
+
+test("a body that breaks off is a retried network_error; a body that is not JSON is not", async () => {
+  const broken = () => new Response(new ReadableStream({ pull: (c) => c.error(new TypeError("terminated")) }), { status: 200 });
+  const fetch = mockFetch(broken, { body: { status: "VERIFIED", rank: 2 } });
+  assert.equal((await new Invitehook({ secretKey: sk, fetch }).access("a@b.co")).rank, 2);
+  assert.equal(fetch.calls.length, 2);
+  const f2 = mockFetch({ body: "not json" });
+  await assert.rejects(new Invitehook({ secretKey: sk, fetch: f2 }).entries.get("e1"), SyntaxError);
+  assert.equal(f2.calls.length, 1);
+});
+
+test("a missing key fails without leaving a timer behind", async () => {
+  const started = Date.now();
+  const ih = new Invitehook({ fetch: mockFetch({ body: {} }), timeoutMs: 60_000 });
+  await assert.rejects(ih.access("a@b.co"), (e) => e.code === "invalid_key");
+  // node --test would wait for a leaked 60 s timer before exiting; the test runner reports it.
+  assert.ok(Date.now() - started < 1000);
+});
+
+test("guard forgets a cached ACCEPTED even when the reject call fails", async () => {
+  const fetch = mockFetch(
+    { body: { status: "ACCEPTED" } },
+    { status: 400, body: { error: { code: "invalid_status", message: "x" } } },
+    { body: { status: "REJECTED" } },
+  );
+  const ih = new Invitehook({ secretKey: sk, fetch });
+  assert.equal((await ih.guard("a@x.io")).allowed, true);
+  await assert.rejects(ih.entries.reject("e1"));
+  assert.equal((await ih.guard("a@x.io")).allowed, false);
+  assert.equal(fetch.calls.length, 3);
+});
+
+test("a guard in flight during a reject does not cache its answer", async () => {
+  let release;
+  const fetch = mockFetch(
+    () => new Promise((r) => (release = () => r(reply(200, { status: "ACCEPTED" })))),
+    { body: { id: "e1", email: "a@x.io", status: "REJECTED" } },
+    { body: { status: "REJECTED" } },
+  );
+  const ih = new Invitehook({ secretKey: sk, fetch });
+  const inFlight = ih.guard("a@x.io");
+  await new Promise((r) => setImmediate(r));
+  await ih.entries.reject("e1");
+  release();
+  assert.equal((await inFlight).allowed, true); // its own answer, from before the reject
+  assert.equal((await ih.guard("a@x.io")).allowed, false); // asked again, not served from cache
+  assert.equal(fetch.calls.length, 3);
+});
+
+test("leaving an export loop early cancels the response stream", async () => {
+  let cancelled = false;
+  let pulls = 0;
+  const fetch = mockFetch(() => new Response(new ReadableStream({
+    pull(c) {
+      pulls++;
+      c.enqueue(new TextEncoder().encode(JSON.stringify(entry(`e${pulls}`)) + "\n"));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  }), { status: 200 }));
+  const ih = new Invitehook({ secretKey: sk, fetch });
+  for await (const e of ih.entries.export()) {
+    if (e.id === "e2") break;
+  }
+  assert.equal(cancelled, true);
+});

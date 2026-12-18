@@ -172,8 +172,14 @@ export function webhookHandler(options: WebhookHandlerOptions = {}): (request: R
       await options.markHandled?.(event.event_id);
       return Response.json({ ok: true });
     } catch (err) {
-      if (options.onError) options.onError(err, event);
-      else console.error(`invitehook webhook ${event.event_type} (${event.event_id}) failed:`, err);
+      if (options.onError) {
+        // A failing error reporter must not turn into an unhandled rejection or skip the 500.
+        try {
+          await options.onError(err, event);
+        } catch (reportErr) {
+          console.error("invitehook webhook onError failed:", reportErr);
+        }
+      } else console.error(`invitehook webhook ${event.event_type} (${event.event_id}) failed:`, err);
       return Response.json({ error: { code: "handler_failed", message: "The webhook handler failed." } }, { status: 500 });
     }
   };

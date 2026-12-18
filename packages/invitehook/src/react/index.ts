@@ -118,6 +118,8 @@ export function useConfirmation(options: UseConfirmationOptions): UseConfirmatio
   const [state, setState] = useState<ConfirmState>(IDLE_CONFIRM);
   const started = useRef(false);
   const mounted = useRef(true);
+  // Only the latest confirm() may write state: an earlier one that answers late is ignored.
+  const latest = useRef(0);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -126,8 +128,12 @@ export function useConfirmation(options: UseConfirmationOptions): UseConfirmatio
   }, []);
 
   const confirm = useCallback(
-    (token?: string | null) =>
-      runConfirm(client, token ?? options.token, (s) => mounted.current && setState(s)),
+    (token?: string | null) => {
+      const run = ++latest.current;
+      return runConfirm(client, token ?? options.token, (s) => {
+        if (mounted.current && run === latest.current) setState(s);
+      });
+    },
     [client, options.token],
   );
 

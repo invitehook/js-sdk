@@ -62,6 +62,10 @@ function storage(): Storage | undefined {
 export function rememberRef(url?: string | URL, now: number = Date.now()): string | null {
   const fromUrl = refFromUrl(url);
   const store = storage();
+  const stored = storedRef(now);
+  // First touch: an unexpired code keeps its place (and its timestamp) when a later link brings
+  // another one, or the same one again.
+  if (stored) return stored;
   if (fromUrl) {
     try {
       store?.setItem(REF_STORAGE_KEY, JSON.stringify({ code: fromUrl, at: now } satisfies StoredRef));
@@ -70,7 +74,7 @@ export function rememberRef(url?: string | URL, now: number = Date.now()): strin
     }
     return fromUrl;
   }
-  return storedRef(now);
+  return null;
 }
 
 /** The remembered referral code, if one was seen in the last 30 days. */
@@ -90,9 +94,17 @@ export function storedRef(now: number = Date.now()): string | null {
   }
 }
 
-/** Forgets the remembered referral code, e.g. after a successful join. */
-export function forgetRef(): void {
+/**
+ * Forgets the remembered referral code. With `code`, only if that is still the one remembered:
+ * another tab may have stored a newer one since.
+ */
+export function forgetRef(code?: string): void {
   try {
+    if (code !== undefined) {
+      const raw = storage()?.getItem(REF_STORAGE_KEY);
+      const stored = raw ? (JSON.parse(raw) as Partial<StoredRef>).code : undefined;
+      if (typeof stored !== "string" || stored.toUpperCase() !== code.toUpperCase()) return;
+    }
     storage()?.removeItem(REF_STORAGE_KEY);
   } catch {
     // Nothing to forget.

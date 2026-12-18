@@ -97,3 +97,17 @@ test("webhookHandler skips duplicates and marks only after success", async () =>
   assert.deepEqual(await dup.json(), { ok: true, duplicate: true });
   assert.equal(runs, 2);
 });
+
+test("webhookHandler still answers 500 when onError itself throws or rejects", async () => {
+  const failing = { "entry.accepted": () => { throw new Error("db down"); } };
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    const rejects = webhookHandler({ secret, on: failing, onError: async () => { throw new Error("reporter down"); } });
+    assert.equal((await rejects(delivery())).status, 500);
+    const throws = webhookHandler({ secret, on: failing, onError: () => { throw new Error("reporter down"); } });
+    assert.equal((await throws(delivery())).status, 500);
+  } finally {
+    console.error = quiet;
+  }
+});

@@ -122,7 +122,8 @@ const BY_STATUS: Record<number, ApiErrorCode> = {
   409: "conflict",
   410: "gone",
   429: "rate_limited",
-  503: "misconfigured",
+  // No 503 here: only the API's own envelope says misconfigured. A bare 503 from a proxy or
+  // during maintenance stays "internal" and retryable.
 };
 
 /** Turns a non-2xx answer into an InvitehookError. */

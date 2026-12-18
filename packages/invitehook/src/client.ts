@@ -171,7 +171,7 @@ export function createInvitehook(options: InvitehookOptions = {}): InvitehookCli
           (err.code === "invalid_code" || err.code === "conflict")
         ) {
           refused.add(ref.toUpperCase());
-          forgetRef();
+          forgetRef(ref);
           return send(undefined);
         }
         throw err;

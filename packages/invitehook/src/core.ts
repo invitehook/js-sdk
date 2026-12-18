@@ -105,11 +105,15 @@ function buildUrl(base: string, path: string, query: Query | undefined): string 
 const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
-    const t = setTimeout(resolve, ms);
-    signal?.addEventListener("abort", () => {
+    const onAbort = (): void => {
       clearTimeout(t);
-      reject(signal.reason);
-    }, { once: true });
+      reject(signal?.reason);
+    };
+    const t = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 
 /** Backoff before retry n (1-based): 300 ms, 600 ms, 1.2 s … with ±25% jitter. */
@@ -118,30 +122,38 @@ export function backoffMs(attempt: number): number {
   return Math.round(base * (0.75 + Math.random() * 0.5));
 }
 
-/** Sends one request and returns the raw Response for 2xx; throws InvitehookError otherwise. */
-export async function send(cfg: TransportConfig, req: HttpRequest): Promise<Response> {
+/**
+ * Sends a request and returns the raw Response for 2xx; throws InvitehookError otherwise. The
+ * timeout covers each attempt up to the response headers: the caller reads the body, under its
+ * own `signal`. Use it for streams; requestJson for everything else.
+ */
+export function send(cfg: TransportConfig, req: HttpRequest): Promise<Response> {
+  return withRetries(cfg, req, async (res) => res);
+}
+
+/**
+ * Retries `attempt` for idempotent requests on network errors, timeouts and 5xx other than
+ * misconfigured (a setting, not a blip).
+ */
+async function withRetries<T>(
+  cfg: TransportConfig,
+  req: HttpRequest,
+  read: (res: Response) => Promise<T>,
+): Promise<T> {
   const attempts = 1 + (req.idempotent ? Math.max(0, cfg.maxRetries) : 0);
   let lastError: InvitehookError | undefined;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     if (attempt > 1) await sleep(backoffMs(attempt - 1), req.options?.signal);
     try {
-      const res = await sendOnce(cfg, req);
-      if (res.ok) return res;
-      const body = await readBody(res);
-      const error = errorFromResponse(res.status, body, res.headers.get(REQUEST_ID_HEADER));
-      // 5xx other than misconfigured (a setting, not a blip) may pass on its own.
-      if (res.status >= 500 && error.code !== "misconfigured") {
-        lastError = error;
-        continue;
-      }
-      throw error;
+      return await sendOnce(cfg, req, read);
     } catch (err) {
-      if (err instanceof InvitehookError) {
-        if (err.code === "network_error" || err.code === "timeout") {
-          lastError = err;
-          continue;
-        }
-        throw err;
+      if (
+        err instanceof InvitehookError &&
+        (err.code === "network_error" || err.code === "timeout" ||
+          (err.status >= 500 && err.code !== "misconfigured"))
+      ) {
+        lastError = err;
+        continue;
       }
       throw err;
     }
@@ -149,39 +161,67 @@ export async function send(cfg: TransportConfig, req: HttpRequest): Promise<Resp
   throw lastError!;
 }
 
-async function sendOnce(cfg: TransportConfig, req: HttpRequest): Promise<Response> {
+/**
+ * One attempt. The timeout and the caller's abort stay armed until `read` has finished with the
+ * body, so a stalled body times out like a stalled connection, and a body that breaks off is a
+ * network_error.
+ */
+async function sendOnce<T>(
+  cfg: TransportConfig,
+  req: HttpRequest,
+  read: (res: Response) => Promise<T>,
+): Promise<T> {
   const timeoutMs = req.options?.timeoutMs ?? cfg.timeoutMs;
-  const controller = new AbortController();
   const outer = req.options?.signal;
   if (outer?.aborted) throw outer.reason ?? new DOMException("Aborted", "AbortError");
+  const controller = new AbortController();
   const onAbort = (): void => controller.abort(outer?.reason);
-  outer?.addEventListener("abort", onAbort, { once: true });
   let timedOut = false;
-  const timer = timeoutMs > 0
-    ? setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, timeoutMs)
-    : undefined;
-
-  const headers: Record<string, string> = {
-    authorization: `Bearer ${cfg.key}`,
-    accept: "application/json",
-    ...cfg.headers,
-  };
-  let body: string | undefined;
-  if (req.body !== undefined) {
-    headers["content-type"] = "application/json";
-    body = JSON.stringify(req.body);
-  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await cfg.fetch(buildUrl(cfg.baseUrl, req.path, req.query), {
+    // Inside the try: reading cfg.key throws when no key is set, and the finally must still
+    // clear the timer and the listener.
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${cfg.key}`,
+      accept: "application/json",
+      ...cfg.headers,
+    };
+    let body: string | undefined;
+    if (req.body !== undefined) {
+      headers["content-type"] = "application/json";
+      body = JSON.stringify(req.body);
+    }
+    outer?.addEventListener("abort", onAbort, { once: true });
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
+    }
+    const res = await cfg.fetch(buildUrl(cfg.baseUrl, req.path, req.query), {
       method: req.method,
       headers,
       body,
       signal: controller.signal,
     });
+    // fetch errors the body when its signal aborts, but not every fetch does (polyfills,
+    // mocks): race the read against the abort so a stalled body can't outlive the timeout.
+    const aborted = new Promise<never>((_, reject) => {
+      const stop = (): void => {
+        res.body?.cancel().catch(() => {});
+        reject(controller.signal.reason);
+      };
+      if (controller.signal.aborted) stop();
+      else controller.signal.addEventListener("abort", stop, { once: true });
+    });
+    aborted.catch(() => {});
+    if (!res.ok) {
+      const errorBody = await Promise.race([readBody(res), aborted]);
+      throw errorFromResponse(res.status, errorBody, res.headers.get(REQUEST_ID_HEADER));
+    }
+    return await Promise.race([read(res), aborted]);
   } catch (err) {
+    if (err instanceof InvitehookError) throw err;
     if (timedOut) {
       throw new InvitehookError("timeout", `No answer from invitehook within ${timeoutMs} ms.`, {
         cause: err,
@@ -210,7 +250,9 @@ async function readBody(res: Response): Promise<unknown> {
 
 /** Sends and parses a JSON body; undefined for 204. */
 export async function requestJson<T>(cfg: TransportConfig, req: HttpRequest): Promise<T> {
-  const res = await send(cfg, req);
-  if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  // The body is read inside the attempt (timed, retried); parsing happens after, so a body that
+  // is not JSON fails as a SyntaxError, not as a network error.
+  const text = await withRetries(cfg, req, (res) =>
+    res.status === 204 ? Promise.resolve("") : res.text());
+  return (text === "" ? undefined : JSON.parse(text)) as T;
 }

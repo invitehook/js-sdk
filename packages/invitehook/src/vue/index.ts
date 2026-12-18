@@ -136,13 +136,17 @@ export function useConfirmation(options: UseConfirmationOptions): UseConfirmatio
   let alive = true;
   onUnmount(() => (alive = false));
 
-  const confirm = (token?: string | null): Promise<ConfirmState> =>
-    runConfirm(client, token ?? options.token, (s) => {
-      if (!alive) return;
+  // Only the latest confirm() may write state: an earlier one that answers late is ignored.
+  let latest = 0;
+  const confirm = (token?: string | null): Promise<ConfirmState> => {
+    const run = ++latest;
+    return runConfirm(client, token ?? options.token, (s) => {
+      if (!alive || run !== latest) return;
       status.value = s.status;
       entry.value = s.entry;
       error.value = s.error;
     });
+  };
 
   // Only in the browser: on the server there is no ?token= and no point spending one.
   if (options.auto !== false && getCurrentInstance()) onMounted(() => void confirm());

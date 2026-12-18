@@ -44,7 +44,10 @@ Attributes: `code-field`, `consent="…"`, `success-url`, `button-label`, per-st
 
 ## Verify page (the link in the confirmation email, `verify_url` in settings)
 
+Load the elements on this page too:
+
 ```html
+<script type="module" src="https://esm.sh/invitehook@0.1.0/elements"></script>
 <invitehook-verify publishable-key="pk_…" share-url="https://example.com/?ref={code}" join-url="/"></invitehook-verify>
 ```
 
@@ -70,7 +73,7 @@ const gate = await invitehook.guard(email, { waitlistUrl: "/waitlist", waitingUr
 if (!gate.allowed) redirect(gate.redirectTo);
 ```
 
-Put it in middleware: Next.js `proxy.ts` (`middleware.ts` before Next.js 16, exported function `proxy`), Astro `src/middleware.ts`, Nuxt `server/middleware/*.ts`, SvelteKit `hooks.server.ts`, Express `app.use`. On Cloudflare Workers, and for the webhook secret in Vite-based frameworks (Astro, SvelteKit), pass `secretKey`/`secret` explicitly: env fallback reads only `process.env` and `Deno.env`.
+Put it in middleware: Next.js `proxy.ts` exporting `proxy` (before Next.js 16: `middleware.ts` exporting `middleware`), Astro `src/middleware.ts`, Nuxt `server/middleware/*.ts`, SvelteKit `hooks.server.ts`, Express `app.use`. On Cloudflare Workers, and for the webhook secret in Vite-based frameworks (Astro, SvelteKit), pass `secretKey`/`secret` explicitly: env fallback reads only `process.env` and `Deno.env`.
 
 ## Webhooks (server)
 

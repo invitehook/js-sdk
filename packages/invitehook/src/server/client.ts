@@ -171,16 +171,22 @@ export class Entries extends Base {
   /** Rejects someone: posts `entry.rejected`, sends no email. Takes an id or `{ email }`. */
   async reject(entry: EntryRef, options?: RequestOptions): Promise<Entry> {
     const entryId = await this.resolve(entry, options);
-    const rejected = await this.call<Entry>({ method: "POST", path: `/v1/entries/${id(entryId)}/reject`, idempotent: true, options });
-    this.onDelete();
-    return rejected;
+    // Forget cached access even if the call fails: the server may have applied it anyway.
+    try {
+      return await this.call<Entry>({ method: "POST", path: `/v1/entries/${id(entryId)}/reject`, idempotent: true, options });
+    } finally {
+      this.onDelete();
+    }
   }
 
   /** Erases an entry and everything held about it (a GDPR erasure). Takes an id or `{ email }`. */
   async delete(entry: EntryRef, options?: RequestOptions): Promise<void> {
     const entryId = await this.resolve(entry, options);
-    await this.call<void>({ method: "DELETE", path: `/v1/entries/${id(entryId)}`, idempotent: true, options });
-    this.onDelete();
+    try {
+      await this.call<void>({ method: "DELETE", path: `/v1/entries/${id(entryId)}`, idempotent: true, options });
+    } finally {
+      this.onDelete();
+    }
   }
 
   /**
@@ -196,6 +202,7 @@ export class Entries extends Base {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffered = "";
+    let finished = false;
     try {
       for (;;) {
         if (options?.signal?.aborted) {
@@ -211,7 +218,10 @@ export class Entries extends Base {
       }
       buffered += decoder.decode();
       yield* parseLines<Entry>(buffered);
+      finished = true;
     } finally {
+      // A loop that breaks or throws leaves the body unread: cancel it to free the connection.
+      if (!finished) await reader.cancel().catch(() => {});
       reader.releaseLock();
     }
   }
@@ -407,6 +417,14 @@ export class Invitehook {
   readonly #cfg: TransportConfig;
   /** guard()'s memory of ACCEPTED answers: normalized email -> expiry time. */
   readonly #accepted: Map<string, number> = new Map();
+  /** Bumped on every invalidation, so a guard() call in flight knows not to cache its answer. */
+  #generation = 0;
+
+  #invalidate(email?: string): void {
+    this.#generation++;
+    if (email === undefined) this.#accepted.clear();
+    else this.#accepted.delete(email.trim().toLowerCase());
+  }
 
   constructor(options: ServerOptions | string = {}) {
     const opts: ServerOptions = typeof options === "string" ? { secretKey: options } : options;
@@ -443,7 +461,7 @@ export class Invitehook {
       headers: userAgentHeaders(),
     };
     this.entries = new Entries(this.#cfg);
-    this.entries.onDelete = () => this.#accepted.clear();
+    this.entries.onDelete = () => this.#invalidate();
     this.codes = new Codes(this.#cfg);
     this.partners = new Partners(this.#cfg);
     this.settings = new SettingsResource(this.#cfg);
@@ -482,13 +500,17 @@ export class Invitehook {
     const { waitlistUrl, waitingUrl, rejectedUrl, cacheTtlMs = 60_000, ref_code, signal, timeoutMs } = options;
     const key = email.trim().toLowerCase();
     const now = Date.now();
+    const generation = this.#generation;
     const cached = cacheTtlMs > 0 && !ref_code ? this.#accepted.get(key) : undefined;
     let result: AccessResult;
     if (cached !== undefined && cached > now) {
       result = { status: "ACCEPTED", allowed: true };
     } else {
       result = await this.access(email, { ref_code, signal, timeoutMs });
-      if (result.allowed && cacheTtlMs > 0) {
+      // A reject, delete or forgetAccess() while this call was out: its answer may predate it.
+      if (generation !== this.#generation) {
+        // Don't cache it.
+      } else if (result.allowed && cacheTtlMs > 0) {
         if (this.#accepted.size >= 10_000) this.#accepted.clear();
         this.#accepted.set(key, now + cacheTtlMs);
       } else {
@@ -512,8 +534,7 @@ export class Invitehook {
    * another server), e.g. from your webhook handler.
    */
   forgetAccess(email?: string): void {
-    if (email === undefined) this.#accepted.clear();
-    else this.#accepted.delete(email.trim().toLowerCase());
+    this.#invalidate(email);
   }
 
   /** Puts someone on the list from your server (a server action, an import, a signup hook). */
