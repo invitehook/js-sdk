@@ -419,3 +419,39 @@ test("entries.export: aborting interrupts a read that waits on a stalled stream"
   assert.deepEqual(seen, ["e1"]);
   assert.equal(cancelled, true);
 });
+
+test("entries.export: an abort stops entries already buffered; a broken stream is a network_error", async () => {
+  const two = JSON.stringify(entry("e1")) + "\n" + JSON.stringify(entry("e2")) + "\n";
+  const one = () => new Response(two, { status: 200 });
+  const ac = new AbortController();
+  const seen = [];
+  await assert.rejects(async () => {
+    for await (const e of new Invitehook({ secretKey: sk, fetch: mockFetch(one) }).entries.export({ signal: ac.signal })) {
+      seen.push(e.id);
+      ac.abort();
+    }
+  }, (e) => e.name === "AbortError");
+  assert.deepEqual(seen, ["e1"]);
+
+  let pulls = 0;
+  const broken = () => new Response(new ReadableStream({
+    pull(c) {
+      if (pulls++) return c.error(new TypeError("terminated"));
+      c.enqueue(new TextEncoder().encode(JSON.stringify(entry("e1")) + "\n"));
+    },
+  }), { status: 200 });
+  const got = [];
+  await assert.rejects(async () => {
+    for await (const e of new Invitehook({ secretKey: sk, fetch: mockFetch(broken) }).entries.export()) got.push(e.id);
+  }, (e) => e.code === "network_error");
+  assert.deepEqual(got, ["e1"]);
+});
+
+test("a caller's abort reason passes through as given, null included", async () => {
+  const ac = new AbortController();
+  ac.abort(null);
+  await assert.rejects(
+    new Invitehook({ secretKey: sk, fetch: mockFetch({ body: {} }) }).access("a@b.co", { signal: ac.signal }),
+    (e) => e === null,
+  );
+});

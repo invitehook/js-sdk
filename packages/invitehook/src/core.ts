@@ -173,7 +173,9 @@ async function sendOnce<T>(
 ): Promise<T> {
   const timeoutMs = req.options?.timeoutMs ?? cfg.timeoutMs;
   const outer = req.options?.signal;
-  if (outer?.aborted) throw outer.reason ?? new DOMException("Aborted", "AbortError");
+  if (outer?.aborted) {
+    throw outer.reason !== undefined ? outer.reason : new DOMException("Aborted", "AbortError");
+  }
   const controller = new AbortController();
   const onAbort = (): void => controller.abort(outer?.reason);
   let timedOut = false;
@@ -228,7 +230,7 @@ async function sendOnce<T>(
       });
     }
     // The caller's own abort propagates untouched, as fetch would.
-    if (outer?.aborted) throw outer.reason ?? err;
+    if (outer?.aborted) throw outer.reason !== undefined ? outer.reason : err;
     throw new InvitehookError("network_error", `Could not reach invitehook: ${String(err)}`, {
       cause: err,
     });

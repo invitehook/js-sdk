@@ -206,7 +206,17 @@ export class Entries extends Base {
     // The caller's signal also interrupts a read that is waiting on a stalled stream. (The
     // per-attempt timeout stops at the headers: a large export may take longer.)
     const signal = options?.signal;
-    const abortReason = (): unknown => signal?.reason ?? new DOMException("Aborted", "AbortError");
+    // The signal's own reason, as fetch rejects with it (even null); a stand-in only for
+    // runtimes whose signals carry none.
+    const abortReason = (): unknown =>
+      signal && signal.reason !== undefined ? signal.reason : new DOMException("Aborted", "AbortError");
+    // Entries already buffered stop at an abort too, not only the next read.
+    const entries = function* (text: string): Generator<Entry> {
+      for (const e of parseLines<Entry>(text)) {
+        if (signal?.aborted) throw abortReason();
+        yield e;
+      }
+    };
     let onAbort: (() => void) | undefined;
     const aborted = new Promise<never>((_, reject) => {
       onAbort = () => reject(abortReason());
@@ -216,15 +226,23 @@ export class Entries extends Base {
     try {
       for (;;) {
         if (signal?.aborted) throw abortReason();
-        const { done, value } = signal ? await Promise.race([reader.read(), aborted]) : await reader.read();
+        let chunk: ReadableStreamReadResult<Uint8Array>;
+        try {
+          chunk = signal ? await Promise.race([reader.read(), aborted]) : await reader.read();
+        } catch (err) {
+          if (signal?.aborted) throw err;
+          // The connection broke mid-stream. Not retried: entries were already handed out.
+          throw new InvitehookError("network_error", `The export stream broke off: ${String(err)}`, { cause: err });
+        }
+        const { done, value } = chunk;
         if (done) break;
         buffered += decoder.decode(value, { stream: true });
         const lines = buffered.split("\n");
         buffered = lines.pop() ?? "";
-        yield* parseLines<Entry>(lines.join("\n"));
+        yield* entries(lines.join("\n"));
       }
       buffered += decoder.decode();
-      yield* parseLines<Entry>(buffered);
+      yield* entries(buffered);
       finished = true;
     } finally {
       if (onAbort) signal?.removeEventListener("abort", onAbort);
