@@ -1,6 +1,6 @@
 {
   "name": "@invitehook/invitehook",
-  "version": "0.1.0",
+  "version": "0.0.0-dev",
   "description": "The official JavaScript SDK for invitehook, under its scope. Identical to the `invitehook` package.",
   "license": "MIT",
   "type": "module",

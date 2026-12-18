@@ -5,7 +5,7 @@ Components register with `import "invitehook/elements"` (client side only; on th
 ## Plain HTML
 
 ```html
-<script type="module" src="https://esm.sh/invitehook@0.1.0/elements"></script>
+<script type="module" src="https://esm.sh/invitehook/elements"></script>
 <invitehook-waitlist publishable-key="pk_…"></invitehook-waitlist>
 ```
 

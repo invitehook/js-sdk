@@ -1,37 +1,60 @@
-# Publishes a release when a tag vX.Y.Z is pushed:
-#   1. checks the tag against the four version numbers and tests the build;
-#   2. publishes `invitehook` and `@invitehook/invitehook` to npm, and `@invitehook/js-sdk` to JSR;
-#   3. creates the GitHub release from that version's section of CHANGELOG.md.
-#
-# No stored tokens: npm and JSR trust this workflow through GitHub's OIDC token (npm "trusted
-# publishing", which also adds provenance). One-time setup, outside this repo:
-#   - npmjs.com → each package → Settings → Trusted publishing → GitHub Actions,
-#     repository invitehook/js-sdk, workflow release.yml;
-#   - jsr.io → @invitehook/js-sdk → Settings → link the GitHub repository invitehook/js-sdk.
-#
-# Safe to re-run: a version already on a registry is skipped, and so is an existing release.
 name: Release
 
+# A merge to main that changes what ships releases it, as in the invitehook repo:
+#   1. plan: the version comes from the merged PRs' descriptions (their `## New Feature`,
+#      `## Fixes`… headers, see .github/pull_request_template.md), counted from the last tag;
+#   2. stamp that version into the files that ship, build and test;
+#   3. publish `invitehook` and `@invitehook/invitehook` to npm, `@invitehook/js-sdk` to JSR;
+#   4. tag X.Y.Z and create the GitHub release with notes from those PRs.
+# Red anywhere tags nothing, so the next green run releases every PR since the last tag.
+# Re-running is safe: a version already on a registry is skipped.
+#
+# No stored tokens: npm and JSR trust this workflow through GitHub's OIDC token (npm trusted
+# publishing, which also adds provenance). One-time setup, outside this repo:
+#   - npmjs.com → each package → Settings → Trusted publishing → GitHub Actions:
+#     repository invitehook/js-sdk, workflow release.yml, environment release;
+#   - jsr.io → @invitehook/js-sdk → Settings → link the GitHub repository invitehook/js-sdk.
 on:
   push:
-    tags: ["v*.*.*"]
+    branches: [main]
+    # Only what ships. A merge of tests, CI or the agent skill (installed from GitHub, not npm)
+    # starts no run; the next release includes it.
+    paths:
+      - "packages/invitehook/src/**"
+      - "packages/invitehook/package.json"
+      - "packages/invitehook/tsconfig.json"
+      - "packages/scoped/src/**"
+      - "packages/scoped/package.json"
+      - "README.md"
+      - "llms.txt"
+      - "LICENSE"
+      - "jsr.json"
+  workflow_dispatch:
 
-permissions:
-  contents: read
-
+# One release at a time, in order, never cancelled.
 concurrency:
   group: release
   cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   release:
     runs-on: ubuntu-latest
     environment: release
+    timeout-minutes: 20
     permissions:
-      contents: write # the GitHub release
+      contents: write # the tag and the GitHub release
       id-token: write # npm trusted publishing and provenance, JSR
+      pull-requests: read # the plan reads each merged PR's description
     steps:
+      # main itself, with tags: the run that goes ahead after others waited releases main's head.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -39,18 +62,31 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
 
-      - name: Tag matches the versions
+      - id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          v="${GITHUB_REF_NAME#v}"
-          for got in \
-            "$(node -p 'require("./packages/invitehook/package.json").version')" \
-            "$(node -p 'require("./packages/scoped/package.json").version')" \
-            "$(node -p 'require("./jsr.json").version')" \
-            "$(sed -nE 's/^export const VERSION = "(.*)";$/\1/p' packages/invitehook/src/version.ts)"; do
-            [ "$got" = "$v" ] || { echo "::error::Tag $GITHUB_REF_NAME, but a version file says $got"; exit 1; }
-          done
-          grep -q "^## $v " CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## $v' section"; exit 1; }
+          set -o pipefail
+          node scripts/release.mjs plan "$RUNNER_TEMP/release" | tee -a "$GITHUB_OUTPUT"
+      - name: Summary
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          PREVIOUS: ${{ steps.plan.outputs.previous }}
+          RANGE: ${{ steps.plan.outputs.range }}
+          MISSING: ${{ steps.plan.outputs.missing }}
+        run: |
+          {
+            echo "### Release $VERSION"
+            echo "From ${PREVIOUS:-nothing (first release)}, PRs ${RANGE:-none}."
+            [ -z "$MISSING" ] || echo "No version header, counted as a patch: $MISSING"
+          } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Stamp the version
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: node scripts/release.mjs stamp "$VERSION"
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm test
@@ -58,7 +94,6 @@ jobs:
       - name: Publish to npm
         run: |
           # Trusted publishing needs npm 11.5.1 or later; Node 24 ships it.
-          npm --version
           node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); process.exit(a>11||(a==11&&(b>5||(b==5&&c>=1)))?0:1)' "$(npm --version)" \
             || { echo "::error::npm $(npm --version) is too old for trusted publishing"; exit 1; }
           mkdir -p "$RUNNER_TEMP/pack"
@@ -76,18 +111,21 @@ jobs:
           done
 
       - name: Publish to JSR
-        run: pnpm dlx jsr@0.16.1 publish
+        # --allow-dirty: the stamped version files are the only change.
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          if curl -fsS "https://jsr.io/@invitehook/js-sdk/meta.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.exit(JSON.parse(s).versions?.[process.argv[1]]?0:1))' "$VERSION"; then
+            echo "@invitehook/js-sdk@$VERSION is already on JSR: skipped"
+          else
+            pnpm dlx jsr@0.16.1 publish --allow-dirty
+          fi
 
-      - name: GitHub release
+      - name: Tag and GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          SHA: ${{ steps.sha.outputs.sha }}
         run: |
-          v="${GITHUB_REF_NAME#v}"
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME exists: skipped"
-            exit 0
-          fi
-          # The section under "## <version> (date)", up to the next "## ".
-          awk -v v="$v" '$0 ~ "^## " v " " {on=1; next} /^## / && on {exit} on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
-          [ -s "$RUNNER_TEMP/notes.md" ] || { echo "::error::Empty release notes for $v"; exit 1; }
-          gh release create "$GITHUB_REF_NAME" --title "$v" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SHA" \
+            --title "$VERSION" --notes-file "$RUNNER_TEMP/release/notes.md"

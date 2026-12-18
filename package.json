@@ -4,7 +4,7 @@
   "scripts": {
     "gen": "openapi-typescript ${INVITEHOOK_OPENAPI:-../invitehook/devdocs/src/openapi.json} -o packages/invitehook/src/generated/openapi.ts",
     "build": "pnpm -r build",
-    "test": "pnpm -r test",
+    "test": "pnpm -r test && node --test scripts/",
     "publish:npm": "pnpm -r publish",
     "publish:jsr": "pnpm dlx jsr publish",
     "publish:all": "pnpm run publish:npm && pnpm run publish:jsr",

@@ -45,7 +45,7 @@ Per-framework code: `references/frameworks.md`. Server admin calls (accept, code
 - Branch on `status`: `ACCEPTED` let in; `VERIFIED` waiting (show `rank`); `PENDING_VERIFY` check inbox; `REJECTED`; `UNLISTED` send to the waitlist.
 - Show `error.userMessage` from an `InvitehookError` to people; log `error.code` and `error.requestId`.
 - Webhooks: deduplicate on `event_id` (`isDuplicate`/`markHandled`), do the work, then answer 2xx; throwing makes invitehook retry.
-- Pin CDN URLs to a version (`https://esm.sh/invitehook@0.1.0/elements`).
+- Pin CDN URLs to the version you tested (`https://esm.sh/invitehook@<version>/elements`, the version from `npm view invitehook version`).
 - Don't invent API routes or fields; the SDK's types (generated from the API) are the reference.
 
 ## After writing code, tell the user

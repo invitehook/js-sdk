@@ -44,7 +44,7 @@ invitehook does not sign anyone in and does not host your waitlist page. Your ap
 Paste this into any page. No build step needed:
 
 ```html
-<script type="module" src="https://esm.sh/invitehook@0.1.0/elements"></script>
+<script type="module" src="https://esm.sh/invitehook/elements"></script>
 <invitehook-waitlist publishable-key="pk_…"></invitehook-waitlist>
 ```
 
@@ -55,7 +55,7 @@ That's a working form, with error messages, a success message for each status, a
 Only needed with email verification on. On the page you set as **Verify URL**:
 
 ```html
-<script type="module" src="https://esm.sh/invitehook@0.1.0/elements"></script>
+<script type="module" src="https://esm.sh/invitehook/elements"></script>
 <invitehook-verify publishable-key="pk_…" share-url="https://example.com/?ref={code}" join-url="/"></invitehook-verify>
 ```
 
@@ -146,7 +146,7 @@ Or paste this into your assistant:
 
 ## Versioning
 
-This is 0.x: a minor version may contain breaking changes, and each is listed in [CHANGELOG.md](./CHANGELOG.md). Pin the exact version until 1.0.
+This is 0.x: a minor version may contain breaking changes, and each is listed in its [release notes](https://github.com/invitehook/js-sdk/releases). Pin the exact version until 1.0.
 
 ## Links
 

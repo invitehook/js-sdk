@@ -1,6 +1,6 @@
 {
   "name": "invitehook",
-  "version": "0.1.0",
+  "version": "0.0.0-dev",
   "description": "The official JavaScript SDK for invitehook: a waitlist API with referrals, bypass codes, partner links and webhooks. One package for your site, your server and React.",
   "license": "MIT",
   "type": "module",

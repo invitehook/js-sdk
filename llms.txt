@@ -36,7 +36,7 @@ npm i invitehook
 ## Join form (any framework, no build step)
 
 ```html
-<script type="module" src="https://esm.sh/invitehook@0.1.0/elements"></script>
+<script type="module" src="https://esm.sh/invitehook/elements"></script>
 <invitehook-waitlist publishable-key="pk_…"></invitehook-waitlist>
 ```
 
@@ -47,7 +47,7 @@ Attributes: `code-field`, `consent="…"`, `success-url`, `button-label`, per-st
 Load the elements on this page too:
 
 ```html
-<script type="module" src="https://esm.sh/invitehook@0.1.0/elements"></script>
+<script type="module" src="https://esm.sh/invitehook/elements"></script>
 <invitehook-verify publishable-key="pk_…" share-url="https://example.com/?ref={code}" join-url="/"></invitehook-verify>
 ```
 

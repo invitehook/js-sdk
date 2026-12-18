@@ -1,6 +1,6 @@
 {
   "name": "@invitehook/js-sdk",
-  "version": "0.1.0",
+  "version": "0.0.0-dev",
   "license": "MIT",
   "exports": {
     ".": "./packages/invitehook/src/index.ts",
