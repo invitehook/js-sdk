@@ -254,7 +254,8 @@ async function readBody(res: Response): Promise<unknown> {
 export async function requestJson<T>(cfg: TransportConfig, req: HttpRequest): Promise<T> {
   // The body is read inside the attempt (timed, retried); parsing happens after, so a body that
   // is not JSON fails as a SyntaxError, not as a network error.
+  // Only 204 means "no body": an empty 200 fails the parse like any other non-JSON body.
   const text = await withRetries(cfg, req, (res) =>
-    res.status === 204 ? Promise.resolve("") : res.text());
-  return (text === "" ? undefined : JSON.parse(text)) as T;
+    res.status === 204 ? Promise.resolve(null) : res.text());
+  return (text === null ? undefined : JSON.parse(text)) as T;
 }

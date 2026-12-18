@@ -335,6 +335,8 @@ test("a body that breaks off is a retried network_error; a body that is not JSON
   const f2 = mockFetch({ body: "not json" });
   await assert.rejects(new Invitehook({ secretKey: sk, fetch: f2 }).entries.get("e1"), SyntaxError);
   assert.equal(f2.calls.length, 1);
+  const f3 = mockFetch(() => new Response("", { status: 200 }));
+  await assert.rejects(new Invitehook({ secretKey: sk, fetch: f3 }).entries.get("e1"), SyntaxError);
 });
 
 test("a missing key fails without leaving a timer behind", async () => {
