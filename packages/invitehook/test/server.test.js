@@ -457,3 +457,14 @@ test("a caller's abort reason passes through as given, null included", async () 
     (e) => e === null,
   );
 });
+
+test("entries.export: an abort wins over a malformed line later in the same chunk", async () => {
+  const body = JSON.stringify(entry("e1")) + "\n{not json\n";
+  const ac = new AbortController();
+  await assert.rejects(async () => {
+    for await (const e of new Invitehook({ secretKey: sk, fetch: mockFetch(() => new Response(body, { status: 200 })) }).entries.export({ signal: ac.signal })) {
+      assert.equal(e.id, "e1");
+      ac.abort(null);
+    }
+  }, (e) => e === null);
+});

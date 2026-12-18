@@ -211,12 +211,11 @@ export class Entries extends Base {
     const abortReason = (): unknown =>
       signal && signal.reason !== undefined ? signal.reason : new DOMException("Aborted", "AbortError");
     // Entries already buffered stop at an abort too, not only the next read.
-    const entries = function* (text: string): Generator<Entry> {
-      for (const e of parseLines<Entry>(text)) {
+    // Checked before each record is parsed, so an abort wins over a bad line that follows.
+    const entries = (text: string): Generator<Entry> =>
+      parseLines<Entry>(text, () => {
         if (signal?.aborted) throw abortReason();
-        yield e;
-      }
-    };
+      });
     let onAbort: (() => void) | undefined;
     const aborted = new Promise<never>((_, reject) => {
       onAbort = () => reject(abortReason());
@@ -277,10 +276,13 @@ export class Entries extends Base {
   }
 }
 
-function* parseLines<T>(text: string): Generator<T, void, undefined> {
+/** One record per non-empty line. `beforeEach` runs before each parse: export's abort check. */
+function* parseLines<T>(text: string, beforeEach?: () => void): Generator<T, void, undefined> {
   for (const line of text.split("\n")) {
     const trimmed = line.trim();
-    if (trimmed) yield JSON.parse(trimmed) as T;
+    if (!trimmed) continue;
+    beforeEach?.();
+    yield JSON.parse(trimmed) as T;
   }
 }
 
