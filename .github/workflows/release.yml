@@ -105,17 +105,18 @@ jobs:
         if: steps.plan.outputs.resume != 'true'
         env:
           VERSION: ${{ steps.plan.outputs.version }}
+        # `published` fails when a registry can't answer, so a lookup that didn't work stops the
+        # run here, before the tag, rather than read as "not there".
         run: |
-          for name in invitehook @invitehook/invitehook; do
-            if npm view "$name@$VERSION" version >/dev/null 2>&1; then
-              echo "::error::$name@$VERSION is already on npm, from outside this release: nothing tagged or published"
+          for spec in npm:invitehook npm:@invitehook/invitehook jsr:@invitehook/invitehook; do
+            registry=${spec%%:*}
+            name=${spec#*:}
+            found=$(node scripts/release.mjs published "$registry" "$name" "$VERSION")
+            if [ "$found" != "no" ]; then
+              echo "::error::$name@$VERSION is already on $registry, from outside this release: nothing tagged or published"
               exit 1
             fi
           done
-          if curl -fsS "https://jsr.io/@invitehook/invitehook/meta.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.exit(JSON.parse(s).versions?.[process.argv[1]]?0:1))' "$VERSION"; then
-            echo "::error::@invitehook/invitehook@$VERSION is already on JSR, from outside this release: nothing tagged or published"
-            exit 1
-          fi
 
       - name: Tag
         if: steps.plan.outputs.resume != 'true'
@@ -133,6 +134,7 @@ jobs:
         env:
           VERSION: ${{ steps.plan.outputs.version }}
           RESUME: ${{ steps.plan.outputs.resume }}
+          SHA: ${{ steps.sha.outputs.sha }}
         run: |
           set -o pipefail
           # npm stage arrived in npm 11; pinned to a version known to have it.
@@ -141,7 +143,8 @@ jobs:
           # invitehook first: approve it first, as the scoped package depends on it at this version.
           for dir in packages/invitehook packages/scoped; do
             name=$(node -p "require('./$dir/package.json').name")
-            if npm view "$name@$VERSION" version >/dev/null 2>&1; then
+            found=$(node scripts/release.mjs published npm "$name" "$VERSION")
+            if [ "$found" = "yes" ]; then
               # Only a resumed release may find its version there: then it came from this commit.
               if [ "$RESUME" != "true" ]; then
                 echo "::error::$name@$VERSION is on npm but was not released from this commit"
@@ -165,6 +168,7 @@ jobs:
           {
             echo "### npm: approve to publish"
             echo "\`invitehook@$VERSION\` and \`@invitehook/invitehook@$VERSION\` are staged. Approve them on npmjs.com (each package's page, or \`npm stage list invitehook\` then \`npm stage approve <id>\`), \`invitehook\` first."
+            echo "Before approving, check that each stage's provenance names commit \`$SHA\` (this run's). The workflow can't list stages, so a stage made elsewhere under this version would look the same to it."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish to JSR
@@ -173,7 +177,8 @@ jobs:
           VERSION: ${{ steps.plan.outputs.version }}
           RESUME: ${{ steps.plan.outputs.resume }}
         run: |
-          if curl -fsS "https://jsr.io/@invitehook/invitehook/meta.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.exit(JSON.parse(s).versions?.[process.argv[1]]?0:1))' "$VERSION"; then
+          found=$(node scripts/release.mjs published jsr @invitehook/invitehook "$VERSION")
+          if [ "$found" = "yes" ]; then
             if [ "$RESUME" != "true" ]; then
               echo "::error::@invitehook/invitehook@$VERSION is on JSR but was not released from this commit"
               exit 1

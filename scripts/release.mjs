@@ -4,6 +4,8 @@
  *   node scripts/release.mjs check-pr         PR_BODY, PR_AUTHOR: print the bump; warn (never fail) without a header
  *   node scripts/release.mjs plan <out-dir>   GITHUB_TOKEN, GITHUB_REPOSITORY: the next release of HEAD
  *   node scripts/release.mjs stamp <version>  write the version into the files that ship
+ *   node scripts/release.mjs published <npm|jsr> <name> <version>
+ *                                             print yes or no; fail when the registry can't say
  *
  * `plan` covers every PR merged since the latest bare X.Y.Z tag that is an ancestor of HEAD, not
  * only the newest one: a run that failed before tagging tagged nothing, so the next green run
@@ -166,6 +168,29 @@ export function stamp(root, version) {
   }
 }
 
+/** Where a registry lists a package's versions. */
+export function metadataUrl(registry, name) {
+  if (registry === "npm") return `https://registry.npmjs.org/${name.replace("/", "%2f")}`;
+  if (registry === "jsr") return `https://jsr.io/${name}/meta.json`;
+  throw new Error(`unknown registry: ${registry}`);
+}
+
+/**
+ * Whether `name@version` is on the registry. Fails closed: only a 404 for the whole package or
+ * a version list without it counts as "no". Any other answer, or none, throws, so a release
+ * never tags or skips on a lookup that didn't work.
+ * @param {typeof fetch} fetchImpl
+ */
+export async function isPublished(registry, name, version, fetchImpl = fetch) {
+  const url = metadataUrl(registry, name);
+  const res = await fetchImpl(url, { headers: { accept: "application/json" } });
+  if (res.status === 404) return false;
+  if (!res.ok) throw new Error(`${url} answered ${res.status}`);
+  const versions = (await res.json()).versions;
+  if (!versions || typeof versions !== "object") throw new Error(`${url} has no version list`);
+  return Object.hasOwn(versions, version);
+}
+
 function git(...args) {
   return execFileSync("git", args, { encoding: "utf8" }).trim();
 }
@@ -241,7 +266,13 @@ async function main(argv) {
     process.stdout.write(`stamped ${args[0]}\n`);
     return;
   }
-  throw new Error("usage: release.mjs check-pr | plan <out-dir> | stamp <version>");
+  if (command === "published") {
+    const [registry, name, version] = args;
+    if (!registry || !name || !isVersion(version ?? "")) throw new Error("usage: release.mjs published <npm|jsr> <name> <version>");
+    process.stdout.write((await isPublished(registry, name, version)) ? "yes\n" : "no\n");
+    return;
+  }
+  throw new Error("usage: release.mjs check-pr | plan <out-dir> | stamp <version> | published <npm|jsr> <name> <version>");
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

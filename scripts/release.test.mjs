@@ -4,7 +4,7 @@ import { cpSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { mergedPrs, bumpOf, highest, nextVersion, pinCdn, plan, releaseSections, stamp, VERSION_FILES } from "./release.mjs";
+import { isPublished, mergedPrs, bumpOf, highest, nextVersion, pinCdn, plan, releaseSections, stamp, VERSION_FILES } from "./release.mjs";
 
 test("bumpOf reads the version headers; the highest wins", () => {
   for (const [body, bump] of [
@@ -91,4 +91,15 @@ test("mergedPrs counts a PR only when GitHub says that commit merged it", async 
   };
   const prs = await mergedPrs(["sha9", "shaX", "shaY", "sha5", "shaZ"], async (sha) => github[sha]);
   assert.deepEqual(prs.map((p) => p.number), [9, 5]);
+});
+
+test("isPublished says no only when the registry confirms it, and throws otherwise", async () => {
+  const answer = (status, body) => async () => new Response(body === undefined ? "" : JSON.stringify(body), { status });
+  assert.equal(await isPublished("npm", "invitehook", "1.0.0", answer(200, { versions: { "1.0.0": {} } })), true);
+  assert.equal(await isPublished("npm", "invitehook", "1.0.1", answer(200, { versions: { "1.0.0": {} } })), false);
+  assert.equal(await isPublished("jsr", "@invitehook/invitehook", "0.1.0", answer(200, { versions: {} })), false);
+  assert.equal(await isPublished("npm", "@invitehook/invitehook", "0.1.0", answer(404)), false);
+  await assert.rejects(isPublished("npm", "invitehook", "0.1.0", answer(503)));
+  await assert.rejects(isPublished("npm", "invitehook", "0.1.0", answer(200, { error: "odd" })));
+  await assert.rejects(isPublished("npm", "invitehook", "0.1.0", async () => { throw new TypeError("fetch failed"); }));
 });
