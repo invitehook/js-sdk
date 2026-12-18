@@ -155,6 +155,8 @@ jobs:
             fi
             # pnpm pack rewrites workspace:* to the exact version.
             tarball=$(cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/pack" | tail -n 1)
+            # The approver compares this with the stage on npmjs.com before approving it.
+            echo "- \`$name@$VERSION\` tarball shasum \`$(sha1sum "$tarball" | cut -d' ' -f1)\`" >> "$RUNNER_TEMP/shasums.md"
             if ! npm stage publish "$tarball" --access public 2>&1 | tee "$RUNNER_TEMP/stage.log"; then
               # A resumed release finds the version staged already: the short-lived token can't
               # list stages, so tell that apart by the registry's answer.
@@ -168,7 +170,8 @@ jobs:
           {
             echo "### npm: approve to publish"
             echo "\`invitehook@$VERSION\` and \`@invitehook/invitehook@$VERSION\` are staged. Approve them on npmjs.com (each package's page, or \`npm stage list invitehook\` then \`npm stage approve <id>\`), \`invitehook\` first."
-            echo "Before approving, check that each stage's provenance names commit \`$SHA\` (this run's). The workflow can't list stages, so a stage made elsewhere under this version would look the same to it."
+            echo "Before approving, check that each stage's provenance names commit \`$SHA\` (this run's). The workflow can't list stages, so a stage made elsewhere under this version would look the same to it. Where npm shows no provenance for a stage, match its shasum against this run's instead:"
+            cat "$RUNNER_TEMP/shasums.md" 2>/dev/null || true
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish to JSR
