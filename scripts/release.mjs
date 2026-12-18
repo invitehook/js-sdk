@@ -6,9 +6,11 @@
  *   node scripts/release.mjs stamp <version>  write the version into the files that ship
  *
  * `plan` covers every PR merged since the latest bare X.Y.Z tag that is an ancestor of HEAD, not
- * only the newest one: a run that failed tagged nothing, so the next green run releases its PRs
- * too. It writes notes.md into <out-dir> and prints version=, previous=, bump=, range= and
- * missing= lines for $GITHUB_OUTPUT.
+ * only the newest one: a run that failed before tagging tagged nothing, so the next green run
+ * releases its PRs too. When HEAD already carries a version tag, a run got as far as tagging it:
+ * `plan` then resumes that release (resume=true) with the tag's version instead of planning a new
+ * one. It writes notes.md into <out-dir> and prints version=, previous=, bump=, range=, missing=
+ * and resume= lines for $GITHUB_OUTPUT.
  *
  * The repository holds no release version: the tag is the source of truth, and `stamp` writes it
  * into package.json (both), jsr.json and src/version.ts in CI only, and pins the CDN URLs in the
@@ -93,39 +95,22 @@ export function nextVersion(previous, bump) {
   return `${major}.${minor}.${patch + 1}`;
 }
 
-/** The PR number a commit subject names: a squash merge ends in "(#n)", a merge commit says "Merge pull request #n". */
-export function prNumberOf(subject) {
-  const m = /\(#([0-9]+)\)\s*$/.exec(subject) ?? /^Merge pull request #([0-9]+)/.exec(subject);
-  return m ? Number(m[1]) : null;
-}
-
-/** PR numbers from commit subjects, newest first, once each. */
-export function prNumbers(subjects) {
-  const seen = new Set();
-  for (const subject of subjects) {
-    const n = prNumberOf(subject);
-    if (n !== null) seen.add(n);
-  }
-  return [...seen];
-}
-
 /**
- * The PRs a range of main's commits merged, newest first. A subject only names a PR; it counts
- * when GitHub says that very commit merged it. A title that mentions another "(#n)" can't pull
- * in someone else's description, or an unmerged PR's.
- * @param {{ sha: string, subject: string }[]} commits main's first-parent commits, newest first
- * @param {(n: number) => Promise<Pr & { mergeCommitSha: string | null }>} fetchPr
+ * The PRs a range of main's commits merged, newest first. GitHub lists the PRs each commit belongs
+ * to; one counts only when GitHub says that very commit merged it. The commit's subject plays no
+ * part: an edited title, a rebase merge or a "(#n)" naming another PR can't add or hide a PR.
+ * @param {string[]} shas main's first-parent commits, newest first
+ * @param {(sha: string) => Promise<(Pr & { mergeCommitSha: string | null })[]>} pullsOf
  */
-export async function mergedPrs(commits, fetchPr) {
+export async function mergedPrs(shas, pullsOf) {
   const seen = new Set();
   const prs = [];
-  for (const { sha, subject } of commits) {
-    const n = prNumberOf(subject);
-    if (n === null || seen.has(n)) continue;
-    seen.add(n);
-    const pr = await fetchPr(n);
-    if (pr.mergeCommitSha !== sha) continue;
-    prs.push({ number: pr.number, title: pr.title, body: pr.body, author: pr.author });
+  for (const sha of shas) {
+    for (const pr of await pullsOf(sha)) {
+      if (pr.mergeCommitSha !== sha || seen.has(pr.number)) continue;
+      seen.add(pr.number);
+      prs.push({ number: pr.number, title: pr.title, body: pr.body, author: pr.author });
+    }
   }
   return prs;
 }
@@ -185,25 +170,29 @@ function git(...args) {
   return execFileSync("git", args, { encoding: "utf8" }).trim();
 }
 
-/** The newest bare X.Y.Z tag that HEAD contains, or null before the first release. */
-function previousTag() {
-  const tags = git("tag", "--merged", "HEAD", "--sort=-v:refname").split("\n").filter(isVersion);
+/** The newest bare X.Y.Z tag that `ref` contains, or null before the first release. */
+function newestTag(ref) {
+  const tags = git("tag", "--merged", ref, "--sort=-v:refname").split("\n").filter(isVersion);
   return tags[0] ?? null;
 }
 
-async function fetchPr(repo, token, number) {
-  const res = await fetch(`https://api.github.com/repos/${repo}/pulls/${number}`, {
+/** The release tag on HEAD itself, if a run already tagged it. */
+function headTag() {
+  return git("tag", "--points-at", "HEAD", "--sort=-v:refname").split("\n").filter(isVersion)[0] ?? null;
+}
+
+async function pullsOf(repo, token, sha) {
+  const res = await fetch(`https://api.github.com/repos/${repo}/commits/${sha}/pulls`, {
     headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json" },
   });
-  if (!res.ok) throw new Error(`GitHub answered ${res.status} for PR #${number}`);
-  const pr = await res.json();
-  return {
+  if (!res.ok) throw new Error(`GitHub answered ${res.status} for the PRs of ${sha}`);
+  return (await res.json()).map((pr) => ({
     number: pr.number,
     title: pr.title,
     body: pr.body,
     author: pr.user.login,
     mergeCommitSha: pr.merged_at ? pr.merge_commit_sha : null,
-  };
+  }));
 }
 
 async function main(argv) {
@@ -224,14 +213,15 @@ async function main(argv) {
     const repo = process.env.GITHUB_REPOSITORY;
     const token = process.env.GITHUB_TOKEN;
     if (!args[0] || !repo || !token) throw new Error("usage: GITHUB_TOKEN=… GITHUB_REPOSITORY=… release.mjs plan <out-dir>");
-    const previous = previousTag();
+    // HEAD already tagged: a run released it, maybe only in part. Resume that release, with the
+    // same version and notes, rather than plan a new one.
+    const resumed = headTag();
+    const hasParent = git("rev-list", "--count", "HEAD") !== "1";
+    const previous = resumed ? (hasParent ? newestTag("HEAD^") : null) : newestTag("HEAD");
     // First parent: main's own commits, not the commits inside a merged branch.
-    const commits = git("log", "--first-parent", "--format=%H %s", previous ? `${previous}..HEAD` : "HEAD")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => ({ sha: line.slice(0, 40), subject: line.slice(41) }));
-    const prs = await mergedPrs(commits, (n) => fetchPr(repo, token, n));
-    const result = plan(previous, prs);
+    const shas = git("log", "--first-parent", "--format=%H", previous ? `${previous}..HEAD` : "HEAD").split("\n").filter(Boolean);
+    const prs = await mergedPrs(shas, (sha) => pullsOf(repo, token, sha));
+    const result = { ...plan(previous, prs), ...(resumed ? { version: resumed } : {}) };
     mkdirSync(outDir, { recursive: true });
     writeFileSync(join(outDir, "notes.md"), result.notes);
     process.stdout.write(
@@ -241,6 +231,7 @@ async function main(argv) {
         `bump=${result.bump}`,
         `range=${result.range}`,
         `missing=${result.missing.map((n) => `#${n}`).join(" ")}`,
+        `resume=${resumed ? "true" : "false"}`,
       ].join("\n") + "\n",
     );
     return;

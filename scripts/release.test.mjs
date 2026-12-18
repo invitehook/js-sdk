@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { cpSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mergedPrs, bumpOf, highest, nextVersion, pinCdn, plan, prNumbers, releaseSections, stamp, VERSION_FILES } from "./release.mjs";
+import { fileURLToPath } from "node:url";
+import { mergedPrs, bumpOf, highest, nextVersion, pinCdn, plan, releaseSections, stamp, VERSION_FILES } from "./release.mjs";
 
 test("bumpOf reads the version headers; the highest wins", () => {
   for (const [body, bump] of [
@@ -31,13 +32,6 @@ test("nextVersion starts at 0.1.0 and bumps", () => {
   assert.equal(nextVersion("0.3.4", "major"), "1.0.0");
   assert.throws(() => nextVersion("v0.3.0", "patch"));
   assert.equal(highest([]), "patch");
-});
-
-test("prNumbers reads squash and merge commits, newest first, once each", () => {
-  assert.deepEqual(
-    prNumbers(["Y-2 fix (#72)", "direct commit", "Merge pull request #70 from x/y", "Y-1 feature (#71)", "revert (#72)"]),
-    [72, 70, 71],
-  );
 });
 
 test("releaseSections keeps only the version sections and drops the signature", () => {
@@ -68,7 +62,7 @@ test("pinCdn pins bare and pinned esm.sh URLs, nothing else", () => {
 
 test("stamp writes the version into every file that ships, and refuses a non-version", () => {
   const root = mkdtempSync(join(tmpdir(), "ih-stamp-"));
-  const repo = new URL("..", import.meta.url).pathname;
+  const repo = fileURLToPath(new URL("..", import.meta.url));
   for (const file of [...VERSION_FILES.json, VERSION_FILES.ts, ...VERSION_FILES.pinned]) {
     cpSync(join(repo, file), join(root, file), { recursive: true });
   }
@@ -85,18 +79,16 @@ test("stamp writes the version into every file that ships, and refuses a non-ver
 });
 
 test("mergedPrs counts a PR only when GitHub says that commit merged it", async () => {
+  const pr = (number, title, body, mergeCommitSha) => ({ number, title, body, author: "a", mergeCommitSha });
   const github = {
-    9: { number: 9, title: "Y-9 real", body: "## Fixes", author: "a", mergeCommitSha: "sha9" },
-    5: { number: 5, title: "Y-5 someone else's", body: "## New Major Release", author: "b", mergeCommitSha: "sha5" },
-    7: { number: 7, title: "Y-7 never merged", body: "## New Major Release", author: "c", mergeCommitSha: null },
+    // A rebase merge: no "(#n)" in any subject, and still found.
+    sha9: [pr(9, "Y-9 feature", "## New Feature", "sha9")],
+    // Belongs to PR 5 but didn't merge it: PR 5 must still count at its real merge commit.
+    shaX: [pr(5, "Y-5 real", "## Fixes", "sha5")],
+    shaY: [pr(7, "Y-7 never merged", "## New Major Release", null)],
+    sha5: [pr(5, "Y-5 real", "## Fixes", "sha5")],
+    shaZ: [],
   };
-  const prs = await mergedPrs(
-    [
-      { sha: "sha9", subject: "Y-9 real (#9)" },
-      { sha: "shaX", subject: "Y-10 sneaky (#5)" }, // names #5, which another commit merged
-      { sha: "shaY", subject: "Y-11 also sneaky (#7)" }, // names an unmerged PR
-    ],
-    async (n) => github[n],
-  );
-  assert.deepEqual(prs.map((p) => p.number), [9]);
+  const prs = await mergedPrs(["sha9", "shaX", "shaY", "sha5", "shaZ"], async (sha) => github[sha]);
+  assert.deepEqual(prs.map((p) => p.number), [9, 5]);
 });
