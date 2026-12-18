@@ -20,10 +20,12 @@ cd packages/invitehook && node --test test/server.test.js   # single test file
 pnpm publish:check                    # dry-run both registries (bypasses the clean-tree checks)
 pnpm publish:npm                      # pnpm -r publish -> both npm packages
 pnpm publish:jsr                      # pnpm dlx jsr publish -> @invitehook/js-sdk
-pnpm publish:all                      # npm, then jsr
+pnpm publish:all                      # npm, then jsr (fallback: releases go through the tag workflow)
 ```
 
-The real publish targets deliberately do not pass `--no-git-checks` / `--allow-dirty`, so both tools apply their own clean-tree checks; only `publish:check` bypasses them. `pnpm -r publish` skips the private root and no-ops on a version already on the registry, so it is safe to re-run. A release bumps the version in four places: both `package.json`s, `jsr.json` and `src/version.ts` (a test checks the last against its `package.json`). It also bumps the pinned CDN URLs (`esm.sh/invitehook@<version>`) in `README.md`, `llms.txt` and `skills/invitehook/`.
+**Releasing.** Bump the four versions and the CDN URLs (below), add a `## X.Y.Z (date)` section to `CHANGELOG.md`, merge to `main`, then `git tag vX.Y.Z && git push origin vX.Y.Z`. `.github/workflows/release.yml` checks the tag against the versions and the changelog, builds and tests, publishes both npm packages (trusted publishing over OIDC, with provenance; `pnpm pack` rewrites `workspace:*` before `npm publish` of the tarball) and JSR (OIDC), then creates the GitHub release from that changelog section. It needs no secrets, but each npm package and the JSR package must name this repo and `release.yml` as their trusted publisher. A re-run skips what is already published.
+
+The `pnpm publish:*` targets are the manual fallback. They deliberately do not pass `--no-git-checks` / `--allow-dirty`, so both tools apply their own clean-tree checks; only `publish:check` bypasses them. `pnpm -r publish` skips the private root and no-ops on a version already on the registry, so it is safe to re-run. A release bumps the version in four places: both `package.json`s, `jsr.json` and `src/version.ts` (a test checks the last against its `package.json`). It also bumps the pinned CDN URLs (`esm.sh/invitehook@<version>`) in `README.md`, `llms.txt` and `skills/invitehook/`.
 
 Tests are plain JS and import from `../dist/`, so **the build must run before the tests**. A stale or missing `dist/` produces import errors, not test failures. `pnpm -r build` builds `invitehook` before `@invitehook/invitehook`, which depends on it.
 
