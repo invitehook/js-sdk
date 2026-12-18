@@ -93,14 +93,41 @@ export function nextVersion(previous, bump) {
   return `${major}.${minor}.${patch + 1}`;
 }
 
-/** PR numbers from commit subjects, newest first: a squash merge ends in "(#n)", a merge commit says "Merge pull request #n". */
+/** The PR number a commit subject names: a squash merge ends in "(#n)", a merge commit says "Merge pull request #n". */
+export function prNumberOf(subject) {
+  const m = /\(#([0-9]+)\)\s*$/.exec(subject) ?? /^Merge pull request #([0-9]+)/.exec(subject);
+  return m ? Number(m[1]) : null;
+}
+
+/** PR numbers from commit subjects, newest first, once each. */
 export function prNumbers(subjects) {
   const seen = new Set();
   for (const subject of subjects) {
-    const m = /\(#([0-9]+)\)\s*$/.exec(subject) ?? /^Merge pull request #([0-9]+)/.exec(subject);
-    if (m) seen.add(Number(m[1]));
+    const n = prNumberOf(subject);
+    if (n !== null) seen.add(n);
   }
   return [...seen];
+}
+
+/**
+ * The PRs a range of main's commits merged, newest first. A subject only names a PR; it counts
+ * when GitHub says that very commit merged it. A title that mentions another "(#n)" can't pull
+ * in someone else's description, or an unmerged PR's.
+ * @param {{ sha: string, subject: string }[]} commits main's first-parent commits, newest first
+ * @param {(n: number) => Promise<Pr & { mergeCommitSha: string | null }>} fetchPr
+ */
+export async function mergedPrs(commits, fetchPr) {
+  const seen = new Set();
+  const prs = [];
+  for (const { sha, subject } of commits) {
+    const n = prNumberOf(subject);
+    if (n === null || seen.has(n)) continue;
+    seen.add(n);
+    const pr = await fetchPr(n);
+    if (pr.mergeCommitSha !== sha) continue;
+    prs.push({ number: pr.number, title: pr.title, body: pr.body, author: pr.author });
+  }
+  return prs;
 }
 
 /**
@@ -170,7 +197,13 @@ async function fetchPr(repo, token, number) {
   });
   if (!res.ok) throw new Error(`GitHub answered ${res.status} for PR #${number}`);
   const pr = await res.json();
-  return { number: pr.number, title: pr.title, body: pr.body, author: pr.user.login };
+  return {
+    number: pr.number,
+    title: pr.title,
+    body: pr.body,
+    author: pr.user.login,
+    mergeCommitSha: pr.merged_at ? pr.merge_commit_sha : null,
+  };
 }
 
 async function main(argv) {
@@ -192,8 +225,12 @@ async function main(argv) {
     const token = process.env.GITHUB_TOKEN;
     if (!args[0] || !repo || !token) throw new Error("usage: GITHUB_TOKEN=… GITHUB_REPOSITORY=… release.mjs plan <out-dir>");
     const previous = previousTag();
-    const subjects = git("log", "--format=%s", previous ? `${previous}..HEAD` : "HEAD").split("\n");
-    const prs = await Promise.all(prNumbers(subjects).map((n) => fetchPr(repo, token, n)));
+    // First parent: main's own commits, not the commits inside a merged branch.
+    const commits = git("log", "--first-parent", "--format=%H %s", previous ? `${previous}..HEAD` : "HEAD")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => ({ sha: line.slice(0, 40), subject: line.slice(41) }));
+    const prs = await mergedPrs(commits, (n) => fetchPr(repo, token, n));
     const result = plan(previous, prs);
     mkdirSync(outDir, { recursive: true });
     writeFileSync(join(outDir, "notes.md"), result.notes);

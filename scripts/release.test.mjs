@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { cpSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bumpOf, highest, nextVersion, pinCdn, plan, prNumbers, releaseSections, stamp, VERSION_FILES } from "./release.mjs";
+import { mergedPrs, bumpOf, highest, nextVersion, pinCdn, plan, prNumbers, releaseSections, stamp, VERSION_FILES } from "./release.mjs";
 
 test("bumpOf reads the version headers; the highest wins", () => {
   for (const [body, bump] of [
@@ -82,4 +82,21 @@ test("stamp writes the version into every file that ships, and refuses a non-ver
     assert.ok(!/esm\.sh\/invitehook\/|esm\.sh\/invitehook@(?!4\.5\.6\/)/.test(text), file);
   }
   assert.throws(() => stamp(root, "v1.0.0"));
+});
+
+test("mergedPrs counts a PR only when GitHub says that commit merged it", async () => {
+  const github = {
+    9: { number: 9, title: "Y-9 real", body: "## Fixes", author: "a", mergeCommitSha: "sha9" },
+    5: { number: 5, title: "Y-5 someone else's", body: "## New Major Release", author: "b", mergeCommitSha: "sha5" },
+    7: { number: 7, title: "Y-7 never merged", body: "## New Major Release", author: "c", mergeCommitSha: null },
+  };
+  const prs = await mergedPrs(
+    [
+      { sha: "sha9", subject: "Y-9 real (#9)" },
+      { sha: "shaX", subject: "Y-10 sneaky (#5)" }, // names #5, which another commit merged
+      { sha: "shaY", subject: "Y-11 also sneaky (#7)" }, // names an unmerged PR
+    ],
+    async (n) => github[n],
+  );
+  assert.deepEqual(prs.map((p) => p.number), [9]);
 });
