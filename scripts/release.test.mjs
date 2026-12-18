@@ -101,5 +101,6 @@ test("isPublished says no only when the registry confirms it, and throws otherwi
   assert.equal(await isPublished("npm", "@invitehook/invitehook", "0.1.0", answer(404)), false);
   await assert.rejects(isPublished("npm", "invitehook", "0.1.0", answer(503)));
   await assert.rejects(isPublished("npm", "invitehook", "0.1.0", answer(200, { error: "odd" })));
+  await assert.rejects(isPublished("npm", "invitehook", "1.0.0", answer(200, { versions: ["1.0.0"] })));
   await assert.rejects(isPublished("npm", "invitehook", "0.1.0", async () => { throw new TypeError("fetch failed"); }));
 });

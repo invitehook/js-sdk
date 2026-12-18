@@ -187,7 +187,7 @@ export async function isPublished(registry, name, version, fetchImpl = fetch) {
   if (res.status === 404) return false;
   if (!res.ok) throw new Error(`${url} answered ${res.status}`);
   const versions = (await res.json()).versions;
-  if (!versions || typeof versions !== "object") throw new Error(`${url} has no version list`);
+  if (!versions || typeof versions !== "object" || Array.isArray(versions)) throw new Error(`${url} has no version list`);
   return Object.hasOwn(versions, version);
 }
 
