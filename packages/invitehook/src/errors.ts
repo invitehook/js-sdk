@@ -79,7 +79,7 @@ export class InvitehookError extends Error {
       this.code === "network_error" ||
       this.code === "timeout" ||
       this.code === "rate_limited" ||
-      this.status >= 500
+      (this.status >= 500 && this.code !== "misconfigured")
     );
   }
 

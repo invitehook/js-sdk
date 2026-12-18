@@ -234,3 +234,16 @@ test("runJoin and runConfirm load from the root entry, without React", async () 
   assert.equal(typeof root.runJoin, "function");
   assert.equal(typeof root.runConfirm, "function");
 });
+
+test("a Cloudflare Worker with a stub importScripts is not a browser", async () => {
+  const { isBrowser } = await import("../dist/core.js");
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  globalThis.importScripts = () => {};
+  Object.defineProperty(globalThis, "navigator", { value: { userAgent: "Cloudflare-Workers" }, configurable: true });
+  try {
+    assert.equal(isBrowser(), false);
+  } finally {
+    delete globalThis.importScripts;
+    if (saved) Object.defineProperty(globalThis, "navigator", saved); else delete globalThis.navigator;
+  }
+});

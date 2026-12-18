@@ -83,7 +83,7 @@ export interface GuardOptions extends RequestOptions {
    * How long an `ACCEPTED` answer is remembered in this process, in ms, so a guard that runs on
    * every request doesn't call the API every time. Default 60 000; 0 turns it off. Only
    * `ACCEPTED` is cached: someone still waiting is checked again on their next request. An
-   * entry deleted through this client is forgotten at once; see `forgetAccess()` for others.
+   * entry rejected or deleted through this client is forgotten at once; see `forgetAccess()` for others.
    */
   cacheTtlMs?: number;
 }
@@ -132,7 +132,7 @@ class Base {
 
 /** The waitlist itself: list, read, accept, reject, delete, export. */
 export class Entries extends Base {
-  /** @internal Called after a delete, so a cached `guard()` answer can't outlive the entry. */
+  /** @internal Called after a reject or delete, so a cached `guard()` answer can't outlive it. */
   onDelete: () => void = () => {};
 
   /** One page of entries, oldest first. Filter by `status`, `email`, `q` (contains), `code_id`, `partner_id`. */
@@ -171,7 +171,9 @@ export class Entries extends Base {
   /** Rejects someone: posts `entry.rejected`, sends no email. Takes an id or `{ email }`. */
   async reject(entry: EntryRef, options?: RequestOptions): Promise<Entry> {
     const entryId = await this.resolve(entry, options);
-    return this.call({ method: "POST", path: `/v1/entries/${id(entryId)}/reject`, idempotent: true, options });
+    const rejected = await this.call<Entry>({ method: "POST", path: `/v1/entries/${id(entryId)}/reject`, idempotent: true, options });
+    this.onDelete();
+    return rejected;
   }
 
   /** Erases an entry and everything held about it (a GDPR erasure). Takes an id or `{ email }`. */
@@ -469,11 +471,11 @@ export class Invitehook {
   /**
    * The login gate for middleware: may this signed-in person use your app, and if not, where do
    * they go? Run it on the server, after your auth provider has told you who they are. A gate
-   * in the browser is decoration: anyone can skip it.
+   * in the browser can be skipped by anyone.
    *
    * ```ts
    * const gate = await invitehook.guard(user.email, { waitlistUrl: "/waitlist" });
-   * if (!gate.allowed) return Response.redirect(new URL(gate.redirectTo!, request.url));
+   * if (!gate.allowed) return Response.redirect(new URL(gate.redirectTo ?? "/waitlist", request.url));
    * ```
    */
   async guard(email: string, options: GuardOptions = {}): Promise<GuardResult> {
@@ -497,7 +499,7 @@ export class Invitehook {
     const redirectTo = result.allowed
       ? null
       : result.status === "UNLISTED"
-        ? waitlistUrl ?? null
+        ? waitlistUrl ?? waitingUrl ?? null
         : result.status === "REJECTED"
           ? rejectedUrl ?? waiting ?? null
           : waiting ?? null;

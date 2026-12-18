@@ -8,7 +8,7 @@ const invitehook = new Invitehook(); // INVITEHOOK_SECRET_KEY; or new Invitehook
 | Call | Does |
 | --- | --- |
 | `access(email, { ref_code? })` | `{ status, rank?, allowed }`. Never sends email, not rate limited. A bypass code admits. |
-| `guard(email, { waitlistUrl, waitingUrl, rejectedUrl, cacheTtlMs })` | `access` + `redirectTo`; caches ACCEPTED for 60 s. `forgetAccess(email)` clears it. |
+| `guard(email, { waitlistUrl, waitingUrl, rejectedUrl, cacheTtlMs })` | `access` + `redirectTo`; caches ACCEPTED for 60 s; a reject or delete through the same client clears it, `forgetAccess(email)` clears it for changes made elsewhere. Pass only a session-verified email. |
 | `join(input)`, `confirm(token)` | The public calls, from the server. |
 | `entries.list({ status, email, q, code_id, partner_id, limit, cursor })` | One page. `entries.all(filters)` iterates every page. |
 | `entries.get(id)`, `entries.findByEmail(email)` | Full entry (null when none). |

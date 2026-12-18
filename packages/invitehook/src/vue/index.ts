@@ -148,3 +148,6 @@ export function useConfirmation(options: UseConfirmationOptions): UseConfirmatio
   if (options.auto !== false && getCurrentInstance()) onMounted(() => void confirm());
   return { status, entry, error, confirm, client };
 }
+
+/** The same as `useInviteHook`, spelled like `createInvitehook` and `Invitehook`. */
+export const useInvitehook: typeof useInviteHook = useInviteHook;

@@ -27,19 +27,21 @@ Add what the user asked for; for "add a waitlist" do 1 and 2, and offer 3 and 4.
    ```html
    <invitehook-waitlist publishable-key="pk_…"></invitehook-waitlist>
    ```
-   with `import "invitehook/elements"` in client code. Use `useInviteHook` (React: `invitehook/react`, Vue: `invitehook/vue`) only when the user wants their own markup. Referral codes from `?ref=` are attached automatically.
+   with `import "invitehook/elements"` in client code. Use `useInvitehook` (React: `invitehook/react`, Vue: `invitehook/vue`) only when the user wants their own markup. Referral codes from `?ref=` are attached automatically.
 2. **Verify page** at the URL the user will set as **Verify URL** in the console:
    ```html
    <invitehook-verify publishable-key="pk_…" share-url="https://THEIR_SITE/?ref={code}" join-url="/"></invitehook-verify>
    ```
 3. **Login gate**, on the server, after auth: `new Invitehook().guard(email, { waitlistUrl, waitingUrl })`, redirect to `gate.redirectTo` when `!gate.allowed`. Put it in the framework's middleware.
-4. **Webhooks**: `webhookHandler({ on: { "entry.accepted": … } })` as a POST route; the user sets its URL and secret in Settings → Webhooks.
+4. **Webhooks**: `webhookHandler({ secret, on: { "entry.accepted": … } })` as a POST route (pass `secret` explicitly on Workers, Astro and SvelteKit); the user sets its URL and secret in Settings → Webhooks.
 
 Per-framework code: `references/frameworks.md`. Server admin calls (accept, codes, partners, settings, export): `references/server.md`.
 
 ## Rules
 
 - Gate on the server only. A client-side "guard" is not a gate.
+- Pass `guard()` only the email from the auth provider's verified session. Never accept it from a request body or query, and never return the result to an unauthenticated caller.
+- Create the server client once at module scope; in middleware use `new Invitehook({ maxRetries: 0, timeoutMs: 1500 })` and handle a thrown error (let in or keep out: ask the user).
 - Branch on `status`: `ACCEPTED` let in; `VERIFIED` waiting (show `rank`); `PENDING_VERIFY` check inbox; `REJECTED`; `UNLISTED` send to the waitlist.
 - Show `error.userMessage` from an `InvitehookError` to people; log `error.code` and `error.requestId`.
 - Webhooks: deduplicate on `event_id` (`isDuplicate`/`markHandled`), do the work, then answer 2xx; throwing makes invitehook retry.

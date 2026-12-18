@@ -40,8 +40,8 @@ It ships to three registries:
 Entry points in `packages/invitehook/src`:
 
 - `index.ts` (`invitehook`): the browser client `createInvitehook({ publishableKey })` (`client.ts`), URL and referral helpers (`url.ts`), errors and types. Keep it free of server code: it is what ships to browsers.
-- `server/index.ts` (`invitehook/server`): `new Invitehook()` (`server/client.ts`, a resource class per API area, plus `guard()`, whose 60 s cache of ACCEPTED answers is cleared by `entries.delete` and `forgetAccess()`) and webhook verification (`webhooks.ts`).
-- `react/index.ts` (`invitehook/react`, `"use client"`): `useInviteHook` and `useConfirmation`, thin over the renderer-free state machines in `flows.ts` (`runJoin`, `runConfirm`, also exported from the root for other UI libraries). React is an optional peer.
+- `server/index.ts` (`invitehook/server`): `new Invitehook()` (`server/client.ts`, a resource class per API area, plus `guard()`, whose 60 s cache of ACCEPTED answers is cleared by `entries.reject`, `entries.delete` and `forgetAccess()`) and webhook verification (`webhooks.ts`).
+- `react/index.ts` (`invitehook/react`, `"use client"`): `useInviteHook` (also exported as `useInvitehook`, the spelling the docs use) and `useConfirmation`, thin over the renderer-free state machines in `flows.ts` (`runJoin`, `runConfirm`, also exported from the root for other UI libraries). React is an optional peer.
 - `vue/index.ts` (`invitehook/vue`): the same two as composables. Vue is an optional peer.
 - `elements/` (`invitehook/elements`): the Web Components `<invitehook-waitlist>` and `<invitehook-verify>`.
   - The classes are created inside `defineInvitehookElements()`, never at module top level, so importing the entry on a server (no `HTMLElement`) is a no-op.
@@ -56,6 +56,10 @@ Shared pieces:
 - `types.ts` aliases `generated/openapi.ts`, which is generated, so never edit it by hand.
 
 Source uses `.js` import specifiers. tsc (NodeNext) needs them, and JSR resolves them to the `.ts` files. Every exported function and method has an explicit return type, because JSR's slow-types check requires it.
+
+`isBrowser()` in `core.ts` treats `navigator.userAgent === "Cloudflare-Workers"` as a server, because Workers with a compatibility date before 2024-03-04 still define a stub `importScripts`.
+
+README code samples are typechecked by hand against `dist/` types (no harness in the repo yet); keep `llms.txt` and `skills/invitehook/references/` in step with them.
 
 Browser constraint: the API's CORS allows only `Authorization`, `Content-Type` and `Origin` on `/v1/public/*`, so the browser client must not add headers (the `user-agent` header is server-only).
 

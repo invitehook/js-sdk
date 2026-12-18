@@ -140,3 +140,6 @@ export function useConfirmation(options: UseConfirmationOptions): UseConfirmatio
 
   return { ...state, confirm, client };
 }
+
+/** The same as `useInviteHook`, spelled like `createInvitehook` and `Invitehook`. */
+export const useInvitehook: typeof useInviteHook = useInviteHook;

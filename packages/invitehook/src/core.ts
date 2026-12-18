@@ -48,7 +48,11 @@ export interface TransportConfig {
 
 /** True in a browser main thread or worker; false in Node, Bun, Deno and Workers. */
 export function isBrowser(): boolean {
-  const g = globalThis as { window?: unknown; document?: unknown; importScripts?: unknown };
+  const g = globalThis as {
+    window?: unknown; document?: unknown; importScripts?: unknown; navigator?: { userAgent?: string };
+  };
+  // Workers with a compatibility date before 2024-03-04 still define a stub importScripts.
+  if (g.navigator?.userAgent === "Cloudflare-Workers") return false;
   return (typeof g.window === "object" && typeof g.document === "object") ||
     typeof g.importScripts === "function";
 }

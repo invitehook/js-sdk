@@ -279,3 +279,22 @@ test("guard forgets a cached ACCEPTED after a delete, and on forgetAccess", asyn
   assert.equal((await ih.guard("b@x.io")).allowed, false);
   assert.equal(fetch.calls.length, 5);
 });
+
+test("guard forgets a cached ACCEPTED after a reject", async () => {
+  const fetch = mockFetch(
+    { body: { status: "ACCEPTED" } },
+    { body: { id: "e1", email: "a@x.io", status: "REJECTED" } },
+    { body: { status: "REJECTED" } },
+  );
+  const ih = new Invitehook({ secretKey: sk, fetch });
+  assert.equal((await ih.guard("a@x.io")).allowed, true);
+  await ih.entries.reject("e1");
+  const gate = await ih.guard("a@x.io", { waitlistUrl: "/w" });
+  assert.equal(gate.allowed, false);
+  assert.equal(gate.redirectTo, "/w");
+});
+
+test("guard sends UNLISTED to waitingUrl when it is the only url", async () => {
+  const ih = new Invitehook({ secretKey: sk, fetch: mockFetch({ body: { status: "UNLISTED" } }) });
+  assert.equal((await ih.guard("a@x.io", { waitingUrl: "/wait" })).redirectTo, "/wait");
+});

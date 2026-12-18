@@ -21,8 +21,10 @@ Docs: https://invitehook.com/docs · API reference: https://invitehook.com/docs/
 - Two keys per project. Publishable `pk_…` goes in browser code (join, confirm, read one entry). Secret `sk_…` stays on the server only (everything else). Never put `sk_` in client code or in `NEXT_PUBLIC_`/`PUBLIC_`/`VITE_` variables.
 - Environment variables: `INVITEHOOK_SECRET_KEY`, `INVITEHOOK_PUBLISHABLE_KEY` (server-side fallback), `INVITEHOOK_WEBHOOK_SECRET`, optional `INVITEHOOK_BASE_URL`.
 - Gate access on the server (`guard()` or `access()`), after the auth provider identifies the user. A client-side check is not a gate.
+- Pass `guard()`/`access()` only the email from the auth provider's verified session, never one from a request body or query, and never return the answer to an unauthenticated caller: that exposes who is on the list.
+- Create `new Invitehook()` once at module scope, so `guard()`'s 60 s cache of ACCEPTED answers works. In middleware use `new Invitehook({ maxRetries: 0, timeoutMs: 1500 })` and decide what happens when `guard()` throws.
 - Branch on `status`, not just yes/no: `ACCEPTED` (let in), `VERIFIED` (waiting, has `rank`), `PENDING_VERIFY` (must confirm email), `REJECTED`, `UNLISTED` (no entry: send to the waitlist).
-- Webhooks are at-least-once: deduplicate on `event_id`, answer 2xx within 10 s, throw to get a retry.
+- Webhooks carry `Authorization: Bearer <webhook secret>` (a shared secret, not a signature) and are at-least-once: make handlers idempotent, deduplicate on `event_id`, answer 2xx within 10 s, throw to get a retry.
 - Errors are `InvitehookError` with a stable `code`; show `error.userMessage` to people.
 
 ## Install
@@ -46,7 +48,7 @@ Attributes: `code-field`, `consent="…"`, `success-url`, `button-label`, per-st
 <invitehook-verify publishable-key="pk_…" share-url="https://example.com/?ref={code}" join-url="/"></invitehook-verify>
 ```
 
-Confirms on load from `?token=`, shows rank and a share link. Event: `invitehook:confirmed`.
+Confirms on load from `?token=`, shows rank and a share link. Without `join-url` no "join again" link is shown on expiry. `rank`, `ref_code` and `share_url` are null unless the entry is VERIFIED. Event: `invitehook:confirmed`.
 
 ## Without components
 
@@ -57,7 +59,7 @@ const { status } = await invitehook.join("ada@example.com"); // ?ref= is attache
 const entry = await invitehook.confirm(); // on the verify page: { rank, ref_code, share_url }
 ```
 
-React: `import { useInviteHook, useConfirmation } from "invitehook/react"`. Vue/Nuxt: the same names from `invitehook/vue`. Other UI libraries: `runJoin`, `runConfirm` from `invitehook`.
+React: `import { useInvitehook, useConfirmation } from "invitehook/react"` (`useInviteHook` is the same function). Vue/Nuxt: the same names from `invitehook/vue`. Other UI libraries: `runJoin`, `runConfirm` from `invitehook`.
 
 ## Login gate (server)
 
@@ -68,7 +70,7 @@ const gate = await invitehook.guard(email, { waitlistUrl: "/waitlist", waitingUr
 if (!gate.allowed) redirect(gate.redirectTo);
 ```
 
-Put it in middleware: Next.js `middleware.ts`, Astro `src/middleware.ts`, Nuxt `server/middleware/*.ts`, SvelteKit `hooks.server.ts`, Express `app.use`. On Cloudflare Workers pass `secretKey` from the Worker env.
+Put it in middleware: Next.js `proxy.ts` (`middleware.ts` before Next.js 16, exported function `proxy`), Astro `src/middleware.ts`, Nuxt `server/middleware/*.ts`, SvelteKit `hooks.server.ts`, Express `app.use`. On Cloudflare Workers, and for the webhook secret in Vite-based frameworks (Astro, SvelteKit), pass `secretKey`/`secret` explicitly: env fallback reads only `process.env` and `Deno.env`.
 
 ## Webhooks (server)
 
