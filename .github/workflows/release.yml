@@ -98,6 +98,25 @@ jobs:
       - run: pnpm build
       - run: pnpm test
 
+      # Before tagging: nothing may carry this version yet. Then everything published under the
+      # tag comes from this workflow on the tagged commit, which is what lets a resumed run skip
+      # what it finds there.
+      - name: The version is new
+        if: steps.plan.outputs.resume != 'true'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          for name in invitehook @invitehook/invitehook; do
+            if npm view "$name@$VERSION" version >/dev/null 2>&1; then
+              echo "::error::$name@$VERSION is already on npm, from outside this release: nothing tagged or published"
+              exit 1
+            fi
+          done
+          if curl -fsS "https://jsr.io/@invitehook/invitehook/meta.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.exit(JSON.parse(s).versions?.[process.argv[1]]?0:1))' "$VERSION"; then
+            echo "::error::@invitehook/invitehook@$VERSION is already on JSR, from outside this release: nothing tagged or published"
+            exit 1
+          fi
+
       - name: Tag
         if: steps.plan.outputs.resume != 'true'
         env:
@@ -136,7 +155,7 @@ jobs:
             if ! npm stage publish "$tarball" --access public 2>&1 | tee "$RUNNER_TEMP/stage.log"; then
               # A resumed release finds the version staged already: the short-lived token can't
               # list stages, so tell that apart by the registry's answer.
-              if [ "$RESUME" = "true" ] && grep -qiE "already (exists|staged)|EPUBLISHCONFLICT|cannot publish over" "$RUNNER_TEMP/stage.log"; then
+              if [ "$RESUME" = "true" ] && grep -qiE "already (exists|staged)|EPUBLISHCONFLICT|cannot publish over|previously published" "$RUNNER_TEMP/stage.log"; then
                 echo "$name@$VERSION is already staged: skipped"
                 continue
               fi
