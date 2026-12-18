@@ -393,3 +393,29 @@ test("leaving an export loop early cancels the response stream", async () => {
   }
   assert.equal(cancelled, true);
 });
+
+test("entries.export: aborting interrupts a read that waits on a stalled stream", async () => {
+  let cancelled = false;
+  let sent = false;
+  const fetch = mockFetch(() => new Response(new ReadableStream({
+    pull(c) {
+      if (sent) return new Promise(() => {}); // stalls after the first line
+      sent = true;
+      c.enqueue(new TextEncoder().encode(JSON.stringify(entry("e1")) + "\n"));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  }), { status: 200 }));
+  const ih = new Invitehook({ secretKey: sk, fetch });
+  const ac = new AbortController();
+  const seen = [];
+  await assert.rejects(async () => {
+    for await (const e of ih.entries.export({ signal: ac.signal })) {
+      seen.push(e.id);
+      setTimeout(() => ac.abort(), 20); // while the next read is pending
+    }
+  }, (e) => e.name === "AbortError");
+  assert.deepEqual(seen, ["e1"]);
+  assert.equal(cancelled, true);
+});

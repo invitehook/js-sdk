@@ -203,13 +203,20 @@ export class Entries extends Base {
     const decoder = new TextDecoder();
     let buffered = "";
     let finished = false;
+    // The caller's signal also interrupts a read that is waiting on a stalled stream. (The
+    // per-attempt timeout stops at the headers: a large export may take longer.)
+    const signal = options?.signal;
+    const abortReason = (): unknown => signal?.reason ?? new DOMException("Aborted", "AbortError");
+    let onAbort: (() => void) | undefined;
+    const aborted = new Promise<never>((_, reject) => {
+      onAbort = () => reject(abortReason());
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+    aborted.catch(() => {});
     try {
       for (;;) {
-        if (options?.signal?.aborted) {
-          await reader.cancel().catch(() => {});
-          throw options.signal.reason ?? new DOMException("Aborted", "AbortError");
-        }
-        const { done, value } = await reader.read();
+        if (signal?.aborted) throw abortReason();
+        const { done, value } = signal ? await Promise.race([reader.read(), aborted]) : await reader.read();
         if (done) break;
         buffered += decoder.decode(value, { stream: true });
         const lines = buffered.split("\n");
@@ -220,7 +227,9 @@ export class Entries extends Base {
       yield* parseLines<Entry>(buffered);
       finished = true;
     } finally {
-      // A loop that breaks or throws leaves the body unread: cancel it to free the connection.
+      if (onAbort) signal?.removeEventListener("abort", onAbort);
+      // A loop that breaks or throws, or an abort, leaves the body unread: cancel it to free the
+      // connection.
       if (!finished) await reader.cancel().catch(() => {});
       reader.releaseLock();
     }
