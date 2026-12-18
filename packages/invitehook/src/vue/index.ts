@@ -141,9 +141,13 @@ export function useConfirmation(options: UseConfirmationOptions): UseConfirmatio
   const confirm = (token?: string | null): Promise<ConfirmState> => {
     const run = ++latest;
     return runConfirm(client, token ?? options.token, (s) => {
-      if (!alive || run !== latest) return;
+      // Rechecked before each write: a sync watcher on one ref can start a newer confirm().
+      const current = (): boolean => alive && run === latest;
+      if (!current()) return;
       status.value = s.status;
+      if (!current()) return;
       entry.value = s.entry;
+      if (!current()) return;
       error.value = s.error;
     });
   };

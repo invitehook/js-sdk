@@ -241,11 +241,13 @@ export function defineInvitehookElements(options: DefineOptions = {}): void {
       this.#button.disabled = false;
       this.removeAttribute("aria-busy");
 
-      if (state.status === "error") return this.#fail(state.error);
+      if (state.status === "error") return this.#fail(state.error, ac.signal);
       if (state.status !== "success") return;
       const status = state.result.status;
       const detail: JoinedDetail = { status, email };
       const proceed = this.emit("invitehook:joined", detail);
+      // A listener may have called reset() or removed the element: then this submission is over.
+      if (ac.signal.aborted) return;
       const next = this.getAttribute("success-url");
       if (proceed && next) {
         location.assign(next);
@@ -263,8 +265,9 @@ export function defineInvitehookElements(options: DefineOptions = {}): void {
       this.#done.focus();
     }
 
-    #fail(error: InvitehookError): void {
+    #fail(error: InvitehookError, signal?: AbortSignal): void {
       this.emit("invitehook:error", { error });
+      if (signal?.aborted) return;
       this.#showError(error.userMessage);
       if (error.code === "invalid_request") this.#email.focus();
       if (error.code === "invalid_code" || error.code === "conflict") this.#code.focus();

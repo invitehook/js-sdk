@@ -31,3 +31,30 @@ test("useConfirmation outside a component confirms only when asked", async () =>
   await c.confirm("tok");
   assert.equal(c.status.value, "expired");
 });
+
+test("useConfirmation: a late answer to an older confirm() never writes state", async () => {
+  const { watch } = await import("vue");
+  let releaseA;
+  const fetch = mockFetch(
+    () => new Promise((r) => (releaseA = () => r(new Response(JSON.stringify({ id: "a", rank: 1, ref_code: null }), { status: 200 })))),
+    { body: { id: "b", rank: 2, ref_code: null } },
+  );
+  const h = useConfirmation({ publishableKey: "pk_x", fetch, auto: false });
+  const a = h.confirm("tok_a");
+  await h.confirm("tok_b");
+  releaseA();
+  await a;
+  assert.equal(h.entry.value.id, "b");
+  // A sync watcher that starts a newer confirm() mid-publish stops the older one's later writes.
+  const f2 = mockFetch({ body: { id: "c", rank: 3, ref_code: null } }, () => new Promise(() => {}));
+  const h2 = useConfirmation({ publishableKey: "pk_x", fetch: f2, auto: false });
+  let restarted = false;
+  watch(h2.status, (s) => {
+    if (s === "confirmed" && !restarted) {
+      restarted = true;
+      void h2.confirm("tok_d");
+    }
+  }, { flush: "sync" });
+  await h2.confirm("tok_c");
+  assert.equal(h2.entry.value, null); // the older call's entry was not written after the restart
+});
