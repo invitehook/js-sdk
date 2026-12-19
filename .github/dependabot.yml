@@ -11,6 +11,14 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    ignore:
+      # Hold typescript at 5.x: `pnpm gen` runs openapi-typescript (7.13.0, peer `typescript: ^5.x`),
+      # which builds its output with TypeScript's JS API (`ts.factory`). TypeScript 7 is the native
+      # compiler and has no such API, so gen crashes (CI doesn't run gen, so it stays green). The
+      # build itself is fine on 7: dist/ came out byte-identical. Lift this once openapi-typescript
+      # supports TypeScript 7. 6.x (still the JS compiler) is held with it, as outside that peer range.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     # Two groups because a group applies to one kind of update: `minor-and-patch` batches the
     # weekly version updates; `security` batches the fixes Dependabot opens for advisories, which
     # skip the cooldown and would otherwise arrive as one PR per package.
